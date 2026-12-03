@@ -295,6 +295,21 @@ MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/face_landmarker/"
              "face_landmarker/float16/1/face_landmarker.task")
 
 
+def enhance(rgb):
+    """Help the face detector in dim or backlit rooms (bright whiteboard/window behind
+    people, darker skin in shadow): local contrast (CLAHE) on the lightness channel,
+    plus a brightness lift when the whole frame is dark. Only used for detection."""
+    import cv2
+    lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB)
+    l = lab[:, :, 0]
+    mean = float(l.mean())
+    if mean < 110:
+        g = float(np.clip(np.log(0.45) / np.log(max(mean, 1.0) / 255.0), 0.4, 1.0))
+        l = (((np.arange(256) / 255.0) ** g) * 255).astype(np.uint8)[l]
+    lab[:, :, 0] = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8)).apply(l)
+    return cv2.cvtColor(lab, cv2.COLOR_LAB2RGB)
+
+
 def make_face_detector(max_faces):
     """Returns detect(rgb_image) -> list of faces, each a list of landmarks with .x/.y.
 
@@ -305,10 +320,10 @@ def make_face_detector(max_faces):
 
     if hasattr(mp, "solutions"):
         mesh = mp.solutions.face_mesh.FaceMesh(max_num_faces=max_faces, refine_landmarks=False,
-                                               min_detection_confidence=0.5, min_tracking_confidence=0.5)
+                                               min_detection_confidence=0.3, min_tracking_confidence=0.3)
 
         def detect(rgb):
-            res = mesh.process(rgb)
+            res = mesh.process(enhance(rgb))
             return [Face(f.landmark) for f in (res.multi_face_landmarks or [])]
         return detect
 
@@ -320,7 +335,8 @@ def make_face_detector(max_faces):
         urllib.request.urlretrieve(MODEL_URL, MODEL_FILE)
     opts = vision.FaceLandmarkerOptions(base_options=BaseOptions(model_asset_path=str(MODEL_FILE)),
                                         running_mode=vision.RunningMode.VIDEO, num_faces=max_faces,
-                                        output_face_blendshapes=True)
+                                        min_face_detection_confidence=0.3, min_face_presence_confidence=0.3,
+                                        min_tracking_confidence=0.3, output_face_blendshapes=True)
     landmarker = vision.FaceLandmarker.create_from_options(opts)
     t0 = time.time()
     last = [-1]
@@ -328,7 +344,7 @@ def make_face_detector(max_faces):
     def detect(rgb):
         ts = max(int((time.time() - t0) * 1000), last[0] + 1)  # must strictly increase
         last[0] = ts
-        img = mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb))
+        img = mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(enhance(rgb)))
         res = landmarker.detect_for_video(img, ts)
         blends = getattr(res, "face_blendshapes", None) or []
         out = []
@@ -741,7 +757,7 @@ def calibrate(seats, camera=0, seconds=5.0, flip=False, furhat_ip=None):
     if not cap.isOpened():
         raise SystemExit(f"Cannot open camera {camera} - try --camera 1")
     detect = make_face_detector(len(seats))
-    samples = []
+    samples, most = [], 0
     print(f"Calibrating for {seconds:.0f} s: {len(seats)} people, sit still and face the camera...")
     t_end = time.time() + seconds
     while time.time() < t_end:
@@ -749,14 +765,17 @@ def calibrate(seats, camera=0, seconds=5.0, flip=False, furhat_ip=None):
         if not ok:
             continue
         xs = sorted(face_features(f)[0] for f in detect(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)))
+        most = max(most, len(xs))
         if len(xs) == len(seats):
             samples.append(xs)
     cap.release()
     if hasattr(detect, "close"):
         detect.close()           # release MediaPipe now (avoids a traceback at exit)
     if len(samples) < 10:
-        raise SystemExit(f"Saw all {len(seats)} faces in only {len(samples)} frames. "
-                         "Move the camera so everyone is fully visible, then retry.")
+        raise SystemExit(f"Saw all {len(seats)} faces in only {len(samples)} frames "
+                         f"(at most {most} face(s) in one frame). Make sure everyone is fully visible, "
+                         "faces the robot and has light on their face (no bright window/whiteboard "
+                         "right behind them), then retry.")
     centres = np.mean(samples, axis=0)
     order = list(reversed(seats)) if flip else list(seats)
     seat_x = {s: round(float(x), 3) for s, x in zip(order, centres)}
