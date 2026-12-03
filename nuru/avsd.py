@@ -752,6 +752,8 @@ def calibrate(seats, camera=0, seconds=5.0, flip=False, furhat_ip=None):
         if len(xs) == len(seats):
             samples.append(xs)
     cap.release()
+    if hasattr(detect, "close"):
+        detect.close()           # release MediaPipe now (avoids a traceback at exit)
     if len(samples) < 10:
         raise SystemExit(f"Saw all {len(seats)} faces in only {len(samples)} frames. "
                          "Move the camera so everyone is fully visible, then retry.")
