@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import queue
+import math
 import random
 import threading
 import time
@@ -58,6 +59,27 @@ def seats_from_users(users: list[dict], seats: dict) -> dict | None:
     ascending = seats[ids[0]][0] <= seats[ids[-1]][0]   # keep the configured x-ordering
     pts.sort(key=lambda p: p[0], reverse=not ascending)
     return dict(zip(ids, pts))
+
+
+def seats_from_camera(users: list[dict], seat_x: dict, hfov_deg: float = 72.0, flip: bool = False) -> dict:
+    """Seat positions from the camera seat calibration (config/avsd.json: image x per
+    seat), for when Furhat's tracker lists fewer people than there are seats (it lists
+    at most 2). A seat in the same direction as a Furhat user gets that user's measured
+    position; the others are placed in their direction at the users' typical distance."""
+    pts = []
+    for u in users:
+        loc = u.get("location") or {}
+        if all(k in loc for k in ("x", "y", "z")):
+            pts.append((float(loc["x"]), float(loc["y"]), float(loc["z"])))
+    zs = sorted(p[2] for p in pts) or [1.1]
+    ys = sorted(p[1] for p in pts) or [0.0]
+    z, y = zs[len(zs) // 2], ys[len(ys) // 2]
+    out = {}
+    for seat, x in seat_x.items():
+        a = (float(x) - 0.5) * hfov_deg * (-1 if flip else 1)
+        near = [p for p in pts if abs(math.degrees(math.atan2(p[0], p[2])) - a) < 7.0]
+        out[seat] = near[0] if near else (round(z * math.tan(math.radians(a)), 3), y, z)
+    return out
 
 
 class NuruController:

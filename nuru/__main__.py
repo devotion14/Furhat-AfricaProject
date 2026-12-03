@@ -465,9 +465,23 @@ def cmd_calibrate(args, cfg):
     if args.faces:
         print("Ask one person to sit in each seat, facing the robot...")
         time.sleep(2)
-        seats = seats_from_users(robot.users(), cfg.seats)
+        users = robot.users()
+        seats = seats_from_users(users, cfg.seats)
         if not seats:
-            sys.exit(f"Robot sees {len(robot.users())} face(s); need exactly {len(cfg.seats)}.")
+            # Furhat's tracker lists at most 2 people: use the camera seat calibration instead
+            import json
+            from .avsd import CALIB_FILE
+            from .controller import seats_from_camera
+            try:
+                seat_x = json.loads(CALIB_FILE.read_text())["seat_x"]
+            except (FileNotFoundError, KeyError, ValueError):
+                seat_x = {}
+            if len(seat_x) < 2:
+                sys.exit(f"Robot sees {len(users)} face(s); need exactly {len(cfg.seats)}. Or first run "
+                         f"python -m nuru.avsd calibrate --furhat {cfg.host} --seats {' '.join(cfg.seats)}")
+            print(f"Robot lists {len(users)} face(s); using the camera calibration for seats {list(seat_x)}.")
+            flip = bool(cfg.live.get("discussion", {}).get("camera_flip", False))
+            seats = seats_from_camera(users, seat_x, flip=flip)
         save_seats(cfg, seats)
         print("Saved seats to config/nuru.json:")
         for s, p in seats.items():

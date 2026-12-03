@@ -22,6 +22,18 @@ import time
 log = logging.getLogger("nuru.speaker_cam")
 
 
+def stable_faces(frames: list[list[float]], min_share: float = 0.3, gap: float = 0.06) -> list[float]:
+    """Group face x positions over several frames; keep groups seen often enough."""
+    xs = sorted(x for f in frames for x in f)
+    groups: list[list[float]] = []
+    for x in xs:
+        if groups and x - groups[-1][-1] <= gap:
+            groups[-1].append(x)
+        else:
+            groups.append([x])
+    return [sum(g) / len(g) for g in groups if len(g) >= min_share * len(frames)]
+
+
 class CameraSpeakerHint:
     def __init__(self, cfg, D: dict):
         from .avsd import AVSDRunner, calibrated_seats
@@ -57,6 +69,16 @@ class CameraSpeakerHint:
             return None
         seat, secs = max(totals.items(), key=lambda kv: kv[1])
         return seat if secs >= 0.5 * (end - start) else None
+
+    def faces_x(self, window_s: float = 1.5, min_share: float = 0.3) -> list[float] | None:
+        """Faces the camera sees now, as image x (0 = left, 1 = right).
+        A face counts if it was found in at least min_share of the frames of the last
+        window_s (single frames miss faces). None = no recent frames."""
+        now = time.time()
+        frames = [xs for t, xs in list(self.det.face_frames) if now - t <= window_s]
+        if not frames:
+            return None
+        return stable_faces(frames, min_share)
 
     def occupied(self, within_s: float = 2.0) -> list:
         """Calibrated seats that have a face right now, left to right."""

@@ -609,6 +609,7 @@ class AVSDRunner:
         self._obs_lock = threading.Lock()
         self._frame_i = 0
         self.seat_seen_t: dict[str, float] = {}    # last time a face was seen in each seat
+        self.face_frames = collections.deque(maxlen=60)   # (time, [face x 0..1]) of recent frames
         self._stop = threading.Event()
         self._thread = None
         self._stream = None
@@ -675,6 +676,7 @@ class AVSDRunner:
                 found = detect(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
                 self._update_presence(len(found))
                 faces = [face_features(f) for f in found]
+                self.face_frames.append((time.time(), [x for x, _o in faces]))
                 self._observe(frame, found, faces)
                 speaker = self.decider.update(faces, self.audio_active)
                 self._emit(speaker)

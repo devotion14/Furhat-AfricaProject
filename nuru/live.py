@@ -482,6 +482,10 @@ class LiveSession:
                 from .speaker_cam import CameraSpeakerHint
                 self.cam = CameraSpeakerHint(self.cfg, D)
                 self._print("INFO", "camera speaker hint: on (mouth movement links voices to faces)")
+                if D.get("camera_people", True) and hasattr(self.sense, "camera_faces"):
+                    self.sense.camera_faces = self.cam.faces_x      # Furhat lists at most 2 people
+                    self.sense.camera_flip = bool(D.get("camera_flip", False))
+                    self._print("INFO", "camera people: on (adds people Furhat's tracker does not list)")
             except Exception as e:                  # mediapipe/opencv/zmq missing: voiceprints only
                 self._print("INFO", f"camera speaker hint: off ({e})")
         self.faces = self.face_mem = None

@@ -86,6 +86,13 @@ class PeopleTracker:
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        # Furhat's tracker lists at most 2 people. If set, camera_faces() returns the
+        # faces our own camera detection sees (image x 0..1); faces Furhat does not
+        # list are added as "cam-N" people.
+        self.camera_faces: Callable[[], list[float] | None] | None = None
+        self.hfov_deg = 72.0          # Furhat camera field of view (measured 3 Dec)
+        self.camera_flip = False
+        self._cam_n = 0
 
     # -- raw input -----------------------------------------------------------
     def update(self, users: list[dict] | None):
@@ -110,6 +117,7 @@ class PeopleTracker:
                     p.location, p.last_seen = point, now
                 else:
                     self._seen[pid] = Person(pid, point, now, now)
+            self._add_camera_people(now)
             for pid, p in list(self._seen.items()):
                 if pid not in self._confirmed and now - p.first_seen >= self.confirm_s \
                         and now - p.last_seen < self.poll_s * 3:
@@ -120,6 +128,44 @@ class PeopleTracker:
                     if pid in self._confirmed:
                         self._confirmed.discard(pid)
                         self._left.append(pid)
+
+    def _add_camera_people(self, now):
+        """Camera faces with no Furhat person in the same direction -> 'cam-N' people,
+        placed in that direction at the group's usual distance."""
+        if self.camera_faces is None:
+            return
+        try:
+            xs = self.camera_faces()
+        except Exception:
+            return
+        if xs is None:
+            return
+        ang = lambda loc: math.degrees(math.atan2(loc[0], loc[2]))
+        furhat = [p for pid, p in self._seen.items() if not pid.startswith("cam-")]
+        cams = {pid: p for pid, p in self._seen.items() if pid.startswith("cam-")}
+        zs = sorted(p.location[2] for p in furhat) or [1.1]
+        ys = sorted(p.location[1] for p in furhat) or [0.0]
+        z, y = zs[len(zs) // 2], ys[len(ys) // 2]
+        near = 7.0                                    # degrees: same person
+        for x in xs:
+            a = (x - 0.5) * self.hfov_deg * (-1 if self.camera_flip else 1)
+            if any(abs(ang(p.location) - a) < near for p in furhat):
+                continue                              # Furhat already tracks this person
+            loc = (z * math.tan(math.radians(a)), y, z)
+            pid = min(cams, key=lambda i: abs(ang(cams[i].location) - a), default=None)
+            if pid is not None and abs(ang(cams[pid].location) - a) < near:
+                cams[pid].location, cams[pid].last_seen = loc, now
+                del cams[pid]                         # one camera face per cam person
+            else:
+                self._cam_n += 1
+                self._seen[f"cam-{self._cam_n}"] = Person(f"cam-{self._cam_n}", loc, now, now)
+        # a cam person Furhat now tracks itself is the same person: drop the copy
+        for pid, p in list(self._seen.items()):
+            if pid.startswith("cam-") and any(abs(ang(f.location) - ang(p.location)) < near for f in furhat):
+                del self._seen[pid]
+                if pid in self._confirmed:
+                    self._confirmed.discard(pid)
+                    self._left.append(pid)
 
     def snapshot(self) -> Percept:
         """Current percept; arrived/left are reported once each."""

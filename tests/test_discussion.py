@@ -252,3 +252,43 @@ def test_repeated_word_transcripts_are_rejected():
                          "kutumia ya mingi", "sw", 9.9)
     assert plausible("As I said, we can balance the duration in order to balance costs and efficiency.", "en", 10.4)
     assert plausible("Ni kweli kupunguza bili ni faida, lakini matengenezo ya paneli ni gharama.", "sw", 6.0)
+
+
+def test_camera_adds_the_person_furhat_does_not_list():
+    """Furhat lists at most 2 people; a third face seen by our camera becomes 'cam-N'."""
+    from nuru.perception import PeopleTracker
+    t = [0.0]
+    tr = PeopleTracker(robot=None, confirm_s=1.0, lost_after_s=3.0, clock=lambda: t[0])
+    # measured on 3 Dec: user-2 at -24.5 deg -> image x 0.16, user-1 at -4.6 deg -> 0.44
+    users = [{"id": "user-1", "location": {"x": -0.08, "y": 0.05, "z": 1.0}},
+             {"id": "user-2", "location": {"x": -0.45, "y": 0.06, "z": 0.98}}]
+    tr.camera_faces = lambda: [0.16, 0.44, 0.66]
+    for _ in range(5):
+        tr.update(users)
+        t[0] += 0.3
+    p = tr.snapshot()
+    assert p.n == 3
+    cam = [x for x in p.people if x.id.startswith("cam-")]
+    assert len(cam) == 1 and 0.1 < cam[0].location[0] < 0.35     # to the right, about 1 m away
+    # Furhat starts tracking that person itself: the camera copy goes, no double count
+    users.append({"id": "user-3", "location": {"x": 0.2, "y": 0.05, "z": 1.0}})
+    for _ in range(5):
+        tr.update(users)
+        t[0] += 0.3
+    assert sorted(x.id for x in tr.snapshot().people) == ["user-1", "user-2", "user-3"]
+
+
+def test_stable_faces_ignores_one_frame_misses():
+    from nuru.speaker_cam import stable_faces
+    frames = [[0.16, 0.44, 0.66], [0.16, 0.44], [0.17, 0.66], [0.16, 0.45, 0.67], [0.9]]
+    xs = stable_faces(frames)
+    assert len(xs) == 3 and abs(xs[2] - 0.665) < 0.01
+
+
+def test_gaze_seats_from_camera_calibration():
+    from nuru.controller import seats_from_camera
+    users = [{"id": "user-1", "location": {"x": -0.08, "y": 0.05, "z": 1.0}},
+             {"id": "user-2", "location": {"x": -0.45, "y": 0.06, "z": 0.98}}]
+    s = seats_from_camera(users, {"A": 0.16, "B": 0.442, "C": 0.789})
+    assert s["A"] == (-0.45, 0.06, 0.98) and s["B"] == (-0.08, 0.05, 1.0)
+    assert 0.3 < s["C"][0] < 0.45 and 0.98 <= s["C"][2] <= 1.0
