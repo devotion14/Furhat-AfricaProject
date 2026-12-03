@@ -1011,6 +1011,19 @@ class LiveSession:
             if self._pending_invite and not self.listener.someone_speaking and \
                     self._scale(time.time() - self._pending_invite[1]) > float(D.get("response_window_s", 8.0)):
                 pid = self._pending_invite[0]
+                if self.listener.last_speech_end > self._pending_invite[1]:
+                    # someone spoke after the invitation: their words may still be on the way
+                    # (transcription), so wait a moment before deciding nobody answered
+                    if self._scale(self.listener.silence_s()) < float(D.get("answer_settle_s", 4.0)):
+                        self._sleep(0.25)
+                        continue
+                    # still not linked to the invitee: someone else took the floor - no release line
+                    self._pending_invite = None
+                    self._print("PLAN", f"invitation to {pid} lapsed (someone else spoke)")
+                    self.log.write("no_response", pid)
+                    self.look(self.centre(p))
+                    last_robot = time.time()
+                    continue
                 self._pending_invite = None
                 self._decided(Decision("release", pid, cur_mode, reason="invitee did not answer"))
                 self.log.write("no_response", pid)

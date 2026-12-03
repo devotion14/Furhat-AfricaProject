@@ -243,3 +243,12 @@ def test_voice_stays_with_person_briefly_out_of_view():
     assert l.link("V1", ["u2"], away={"u0"}) == ("u0", "known voice (briefly out of view)")
     assert l.voice_to_person["V1"] == "u0"
     assert l.link("V2", ["u2"], away={"u0"})[0] == "u2"
+
+
+def test_repeated_word_transcripts_are_rejected():
+    from nuru.llm import plausible
+    assert not plausible("kwa kutoka kufuja kutoka ya teknisha kwa kufuja na kufuja ya vizuri ya hilo.", "sw", 8.5)
+    assert not plausible("mingi, mingi, na kwenye tri mingi kwa sababu kufukia kutumia na kufikia kutumia "
+                         "kutumia ya mingi", "sw", 9.9)
+    assert plausible("As I said, we can balance the duration in order to balance costs and efficiency.", "en", 10.4)
+    assert plausible("Ni kweli kupunguza bili ni faida, lakini matengenezo ya paneli ni gharama.", "sw", 6.0)

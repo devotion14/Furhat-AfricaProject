@@ -224,13 +224,31 @@ def speech_text(j: dict, no_speech_max: float = 0.6) -> str:
     return text if any(ch.isalpha() for ch in text) else ""
 
 
+def repetitive(text: str) -> bool:
+    """Whisper's typical failure on accented or unclear speech: the same word over
+    and over ("kutoka kutoka kutoka", "mingi, mingi ... mingi"). Real sentences
+    rarely repeat one content word 3+ times in a short turn."""
+    words = re.findall(r"[^\W\d_]+", text.lower())
+    if len(words) < 5:
+        return False
+    counts = {}
+    for w in words:
+        if len(w) >= 4:
+            counts[w] = counts.get(w, 0) + 1
+    top = max(counts.values(), default=0)
+    return top >= 3 and top / len(words) >= 0.15
+
+
 def plausible(text: str, lang: str, duration_s: float) -> bool:
     """Reject transcripts that are almost certainly not what was said:
     a language other than English/Kiswahili (Whisper drifting to Japanese,
-    Russian, Tagalog...), or a known hallucination on a short clip."""
+    Russian, Tagalog...), a word repeated over and over, or a known
+    hallucination on a short clip."""
     if not text:
         return False
     if lang not in ("en", "sw"):
+        return False
+    if repetitive(text):
         return False
     if duration_s < 3.0 and text.lower().strip(" .!") in {h.strip(" .!") for h in HALLUCINATIONS}:
         return False
