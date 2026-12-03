@@ -173,15 +173,17 @@ class FurhatCamera:
         if not self.sock.poll(self.timeout_ms):
             log.warning("No frames from Furhat camera at %s - is 'Camera feed' enabled?", self.url)
             return False, None
-        latest = None
+        msgs = []
         while True:  # drain everything waiting, keep the newest image
             try:
-                msg = self.sock.recv(zmq.NOBLOCK)
+                msgs.append(self.sock.recv(zmq.NOBLOCK))
             except zmq.Again:
                 break
-            img = self.decode(msg)
-            if img is not None:
-                latest = img
+        latest = None
+        for msg in reversed(msgs):          # decode only the newest image, not every one waiting
+            latest = self.decode(msg)
+            if latest is not None:
+                break
         if latest is None:
             return self.read() if self.sock.poll(self.timeout_ms) else (False, None)
         return True, latest
@@ -341,7 +343,53 @@ def make_face_detector(max_faces):
     t0 = time.time()
     last = [-1]
 
+    # MediaPipe's own face finder is made for faces close to the camera; at 1-1.5 m
+    # in the Furhat camera faces are ~50 px and it often finds none. So YuNet (OpenCV)
+    # finds the faces, and MediaPipe only fits landmarks on an enlarged crop of each.
+    crops = None
+    try:
+        import cv2
+        from .faces import model_path
+        yunet = cv2.FaceDetectorYN.create(str(model_path("yunet")), "", (320, 320), 0.6)
+        crop_opts = vision.FaceLandmarkerOptions(base_options=BaseOptions(model_asset_path=str(MODEL_FILE)),
+                                                 running_mode=vision.RunningMode.IMAGE, num_faces=1,
+                                                 min_face_detection_confidence=0.3,
+                                                 min_face_presence_confidence=0.3,
+                                                 output_face_blendshapes=True)
+        crops = vision.FaceLandmarker.create_from_options(crop_opts)
+    except Exception as e:
+        log.info("YuNet face finder unavailable (%s) - MediaPipe on the full frame", e)
+
+    def detect_crops(rgb):
+        h, w = rgb.shape[:2]
+        yunet.setInputSize((w, h))
+        _, boxes = yunet.detect(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+        out = []
+        for b in (boxes if boxes is not None else [])[:max_faces]:
+            bx, by, bw, bh = (float(v) for v in b[:4])
+            side = int(max(bw, bh) * 2.0)
+            cx, cy = bx + bw / 2, by + bh / 2
+            x0, y0 = int(cx - side / 2), int(cy - side / 2)
+            pad = side
+            big = cv2.copyMakeBorder(rgb, pad, pad, pad, pad, cv2.BORDER_CONSTANT)
+            crop = big[y0 + pad:y0 + pad + side, x0 + pad:x0 + pad + side]
+            if crop.size == 0:
+                continue
+            crop = enhance(cv2.resize(crop, (160, 160)))
+            res = crops.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(crop)))
+            if not res.face_landmarks:
+                continue
+            lm = [_Pt((x0 + p.x * side) / w, (y0 + p.y * side) / h, p.z) for p in res.face_landmarks[0]]
+            blends = getattr(res, "face_blendshapes", None) or []
+            bl = {c.category_name: float(c.score) for c in blends[0]} if blends else None
+            out.append(Face(lm, bl))
+        return out
+
     def detect(rgb):
+        if crops is not None:
+            found = detect_crops(rgb)
+            if found:
+                return found
         ts = max(int((time.time() - t0) * 1000), last[0] + 1)  # must strictly increase
         last[0] = ts
         img = mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(enhance(rgb)))
@@ -352,7 +400,11 @@ def make_face_detector(max_faces):
             b = {c.category_name: float(c.score) for c in blends[i]} if i < len(blends) else None
             out.append(Face(lm, b))
         return out
-    detect.close = landmarker.close
+    def close():
+        landmarker.close()
+        if crops is not None:
+            crops.close()
+    detect.close = close
     return detect
 
 
@@ -367,6 +419,14 @@ def open_camera(camera=0, furhat_ip=None):
 # --------------------------------------------------------------------------
 # Social features: facial expression and clothing colour
 # --------------------------------------------------------------------------
+
+class _Pt:
+    """A landmark in full-frame coordinates (same .x/.y/.z as MediaPipe's)."""
+    __slots__ = ("x", "y", "z")
+
+    def __init__(self, x, y, z=0.0):
+        self.x, self.y, self.z = x, y, z
+
 
 class Face(list):
     """A face's landmarks (list, with .x/.y) plus MediaPipe blendshapes if available."""
