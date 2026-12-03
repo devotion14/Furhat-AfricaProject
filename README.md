@@ -132,7 +132,7 @@ are discarded after each interaction. Tell participants this before the session.
   python -m nuru.avsd calibrate --furhat 192.168.1.110 --seats A B C D
   ```
   For 3 chairs use `--seats A B C`. If fewer people come than there are chairs, that's fine: only chairs with a face are used.
-- Install `resemblyzer` (`pip install resemblyzer`). With 3–4 voices, the basic voiceprint method confuses people much more often.
+- Install `resemblyzer` (`pip install resemblyzer "setuptools<81"`; newer setuptools breaks it). Check that the startup line says `voiceprints resemblyzer`, not `mfcc`. With 3–4 voices, the basic voiceprint method confuses people much more often.
 
 ```powershell
 python -m nuru live --group G01                    # automatic 15 s breaks
