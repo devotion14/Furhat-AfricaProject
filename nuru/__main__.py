@@ -115,13 +115,19 @@ def cmd_live(args, cfg):
         cfg.live["interaction"] = "questions"          # Lab 1 flow (scripted mock scenarios use it)
     if args.questionnaire:
         cfg.live["questionnaire"] = True
-    if args.conditions:
+    if args.conditions or getattr(args, "tasks", None):
         tasks = list(cfg.tasks["tasks"])
-        bad = [c for c in args.conditions if c.lower() not in cfg.profiles]
+        conds = [c.lower() for c in args.conditions] if args.conditions else \
+            [s["condition"] for s in cfg.live.get("sessions", [])]
+        bad = [c for c in conds if c not in cfg.profiles]
         if bad:
             sys.exit(f"Unknown condition(s) {bad}; choose from {list(cfg.profiles)}")
-        cfg.live["sessions"] = [{"condition": c.lower(), "task": tasks[i % len(tasks)]}
-                                for i, c in enumerate(args.conditions)]
+        chosen = [t.upper() for t in (getattr(args, "tasks", None) or [])]
+        bad = [t for t in chosen if t not in tasks]
+        if bad:
+            sys.exit(f"Unknown task(s) {bad}; choose from {tasks}")
+        cfg.live["sessions"] = [{"condition": c, "task": chosen[i] if i < len(chosen) else tasks[i % len(tasks)]}
+                                for i, c in enumerate(conds)]
     if args.minutes:
         cfg.live.setdefault("discussion", {}).setdefault("rules", {})["duration_s"] = args.minutes * 60
     sess = LiveSession(cfg, robot, speed=args.speed if args.mock else 1.0, group=args.group.upper())
@@ -521,6 +527,7 @@ def main(argv=None):
                     help="use the Lab 1 question flow instead of the listening discussion")
     sp.add_argument("--group", default="LIVE", help="group id for the log, e.g. G03")
     sp.add_argument("--conditions", nargs="+", help="session order, e.g. c1 c2 c3 (default from live.json)")
+    sp.add_argument("--tasks", nargs="+", help="topic per session, e.g. T2 (default T1, T2, ... by position)")
     sp.add_argument("--minutes", type=float, help="length of each session (default 5)")
     sp.add_argument("--questionnaire", action="store_true",
                     help="breaks wait for the questionnaire: until someone says 'we are ready' or Enter")

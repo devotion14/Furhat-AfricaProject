@@ -173,7 +173,9 @@ In C2 and C3 the robot also glances briefly at the quietest person after 30 s on
 - **`--questionnaire`:** "Please fill in the questionnaire, and tell me when you are ready." The robot waits until someone says "we're ready" / "tuko tayari" or the operator presses Enter (at most 15 min). Use this mode for real study groups.
 - **If everyone leaves:** the robot says it will wait for one minute. It continues if they come back, and ends otherwise.
 
-**Other options:** `--conditions c2 c3 c1` (a different order, e.g. from `python -m nuru plan`), `--minutes 3`.
+**One session per launch** (questionnaire between launches): `python -m nuru live --group G01 --conditions c1 --tasks T1`, then `... --conditions c3 --tasks T2`. Each launch greets the group again and writes its own log; Ctrl+C when the session has closed.
+
+**Other options:** `--conditions c2 c3 c1`, `--tasks T2` (a different order, e.g. from `python -m nuru plan`), `--minutes 3`.
 
 ### For the questionnaires
 - **Give one post-session questionnaire after each session (C1, C2, C3), and one final questionnaire at the end.** Use `--questionnaire` so the robot waits.
