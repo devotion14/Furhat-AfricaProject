@@ -61,7 +61,7 @@ def test_transcript_bookkeeping():
     t.add(Utterance(0, 4, "a", "en", "V1", "p1"))
     t.add(RobotTurn("ok", "bridge"))
     t.add(Utterance(5, 7, "b", "sw", "V2", "p2"))
-    t.add(Utterance(8, 9, None, None, "V2", "p2"))
+    t.add(Utterance(10, 11, None, None, "V2", "p2"))     # 3 s later: a new turn
     assert t.human_turns_since_robot() == 2
     assert t.heard_s() == {"p1": 4, "p2": 3}
     assert t.last_lang() == "sw"
@@ -335,3 +335,17 @@ def test_never_invite_someone_who_just_spoke():
     s.just_spoke = {"a"}
     d = plan_floor(s)
     assert d.action == "invite" and d.target == "b"
+
+
+def test_pieces_of_one_sentence_become_one_turn():
+    from nuru.discussion import RobotTurn, Transcript
+    from nuru.listener import Utterance
+    t = Transcript()
+    t.add(Utterance(0.0, 7.8, "I'm thinking that if we use solar power energy we can save costs from", "en", "V1", "a"))
+    assert t.add(Utterance(8.6, 11.9, "using normal electricity.", "en", "V1", "a"))
+    assert len(t.human()) == 1 and t.human()[0].text.endswith("normal electricity.")
+    assert not t.add(Utterance(12.5, 14.0, "I agree.", "en", "V2", "b"))       # another person: new turn
+    assert not t.add(Utterance(20.0, 22.0, "Also rain tanks.", "en", "V2", "b"))   # long pause: new turn
+    t.add(RobotTurn("Good point.", "opinion"))
+    assert not t.add(Utterance(23.0, 24.0, "Thanks.", "en", "V2", "b"))        # after the robot: new turn
+    assert t.human_turns_since_robot() == 1

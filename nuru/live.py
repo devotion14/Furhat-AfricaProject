@@ -468,7 +468,8 @@ class LiveSession:
             self.bank = VoiceBank(emb.threshold)
             stt = Transcriber(self.L)
             listener = Listener(self._utt_q.put, stt, emb, self.bank,
-                                threshold_db=float(D.get("vad_threshold_db", 10.0)))
+                                threshold_db=float(D.get("vad_threshold_db", 10.0)),
+                                end_gap_s=float(D.get("end_gap_s", 1.0)))     # pause that ends a piece of speech
             if D.get("audio_source", "furhat") == "furhat":
                 listener.start_furhat(self.cfg.host, int(D.get("mic_channel", 0)), int(D.get("robot_channel", 1)))
             else:
@@ -609,9 +610,9 @@ class LiveSession:
                 away = {pid for pid, t in getattr(self, "_left_at", {}).items()
                         if self._scale(time.time() - t) < float(self.D.get("returning_s", 30.0))}
                 u.person, u.how = self.linker.link(u.voice, present, invited, seen=seen, away=away)
-            self.transcript.add(u)
+            joined = self.transcript.add(u)            # a short pause mid-sentence: same turn
             who = u.person or f"voice {u.voice or '?'}"
-            said = u.text if u.text else "(words not recognised)"
+            said = (u.text if u.text else "(words not recognised)") + ("  [continues the turn]" if joined else "")
             self._print("SENSE", f"heard {who} ({u.voice or '-'}, {u.how}) [{u.lang or '?'}] "
                                  f"{self._scale(u.duration):.1f} s: {said}")
             self.log.write("utterance", u.person or "", u.text if self.D.get("log_text", True) else "",

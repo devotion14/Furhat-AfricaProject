@@ -36,8 +36,24 @@ class Transcript:
     def __init__(self):
         self.items: list = []            # Utterance (listener) or RobotTurn
 
-    def add(self, item):
+    merge_gap_s = 1.5     # a pause shorter than this between two pieces of one person's speech = same turn
+
+    def add(self, item) -> bool:
+        """Add a turn. A piece of speech that continues the previous human turn of the same
+        person/voice after a short pause is joined to it (people pause mid-sentence; the
+        listener cuts there). -> True if it was joined."""
+        last = self.items[-1] if self.items else None
+        if last is not None and not getattr(item, "robot", False) and not getattr(last, "robot", False):
+            same = (item.person and item.person == last.person) or \
+                   (not item.person and not last.person and item.voice and item.voice == last.voice)
+            if same and 0 <= item.start - last.end <= self.merge_gap_s:
+                if item.text:
+                    last.text = f"{last.text} {item.text}".strip() if last.text else item.text
+                    last.lang = item.lang if not last.lang or last.lang not in ("en", "sw") else last.lang
+                last.end = max(last.end, item.end)
+                return True
         self.items.append(item)
+        return False
 
     def human(self):
         return [u for u in self.items if not getattr(u, "robot", False)]
