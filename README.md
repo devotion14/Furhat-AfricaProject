@@ -75,11 +75,14 @@ All good - ready for a session.
 
 The robot runs a whole small-group discussion by itself, in English and Kiswahili:
 
-1. **Notices people approaching** (Furhat face tracker), beckons from a distance and greets the group,
-   with short natural pauses between steps.
-2. **Greets each person**: expression and clothing (colour and type) from the camera ("Hello to you in
-   the blue hoodie…"). Clothing type comes from MiniMax vision; if that is slow, expression and colour come
-   from the laptop's own camera analysis.
+1. **Notices people approaching** (Furhat face tracker, plus the laptop's own face detection for anyone
+   Furhat does not list: Furhat lists at most 2 people). It beckons from a distance and greets the group
+   with a varied greeting ("Habari zenu!", "Hamjambo!"…), **waits for a reply and answers it** ("Nzuri sana!").
+2. **Introductions**: it greets each person by expression and clothing and **asks their name** ("Hello to
+   you in the blue hoodie. What's your name?" -> "Nice to meet you, Amina!"). The answer teaches it that
+   person's **voice**, and it uses the **name in invitations** ("Amina, what do you think?"). **Names are
+   never written to the log** (the text of the introductions is left out). Clothing type comes from MiniMax
+   vision; if that is slow, expression and colour come from the laptop's own camera analysis.
 3. **Listens without interrupting**: it transcribes speech (Groq Whisper, English and Kiswahili) and
    tells **voices apart**. Each voice is linked to a face by mouth movement, by who answered an
    invitation, or by elimination.
@@ -88,8 +91,11 @@ The robot runs a whole small-group discussion by itself, in English and Kiswahil
 5. **Takes part**: fixed rules decide *when* it may speak (only after a pause). Groq (with MiniMax as
    backup) decides *what* to say: balanced views that stay on what the group is discussing. Each turn is
    in **one language**, the one used by the person it is answering.
-6. **Understands requests** in English and Kiswahili: repeat the question, previous question, "I didn't
-   hear you", next question, let's end.
+6. **Understands requests** in English and Kiswahili: repeat the question (said **in other words**),
+   previous question, "what?" / "sorry?" / "I didn't hear you", **explain the question**, **give us
+   suggestions**, next question, let's end. A **direct question** to the robot gets a full answer (short if
+   simple, up to about 70 words if it needs explaining); other turns stay short.
+   It never invites someone who has just spoken, and a sentence with a short pause in it counts as one turn.
 7. **Body language**: it looks at whoever is talking and nods now and then. After 30 s it glances at the
    quiet person. It invites quiet people with the C3 cues from the paper (bilingual and never insisting).
    **LED**: green when someone is talking, pink when the robot talks, blue when it is thinking.
@@ -141,7 +147,7 @@ python -m nuru live --group G01 --questionnaire    # breaks wait for the questio
 
 | Step | What the robot does | Length |
 |---|---|---|
-| Arrival | Notices people, greets the group ("Habari zenu! Karibuni…"), then greets each person by clothing and expression | ~30 s |
+| Arrival | Notices people, greets the group ("Habari zenu! Karibuni…") and answers their reply, then greets each person by clothing and expression and asks their name | ~45 s |
 | **Session 1: C1, topic T1** | Discussion. Invites the **next person in turn** with **plain English cues** (looks at them for 3 s, "What do you think?") | 5 min |
 | Break | "Let's take a short break…" | 15 s, or until the questionnaire is done |
 | **Session 2: C2, topic T2** | "Welcome back! Let's start the next topic." Invites the **quietest person** with the **same plain cues** | 5 min |
