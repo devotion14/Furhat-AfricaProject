@@ -155,51 +155,109 @@
     },
     "_hello_comment": "The very first greeting, in the language set by discussion.greet_lang (default en). The robot then waits for a reply.",
     "greet_group_hello": {
-      "en": ["Hello everyone! How are you today?", "Hi everyone, good to see you! How are you?", "Hello, hello! How is everyone doing?"],
-      "sw": ["Habari zenu! Karibuni.", "Hamjambo! Karibuni sana.", "Habari za leo? Karibuni."]
+      "en": [
+        "Hello everyone! How are you today?",
+        "Hi everyone, good to see you! How are you?",
+        "Hello, hello! How is everyone doing?"
+      ],
+      "sw": [
+        "Habari zenu! Karibuni.",
+        "Hamjambo! Karibuni sana.",
+        "Habari za leo? Karibuni."
+      ]
     },
     "greet_solo_hello": {
-      "en": ["Hello! How are you today?", "Hi there, good to see you! How are you?"],
-      "sw": ["Habari!", "Habari yako?", "Hujambo!"]
+      "en": [
+        "Hello! How are you today?",
+        "Hi there, good to see you! How are you?"
+      ],
+      "sw": [
+        "Habari!",
+        "Habari yako?",
+        "Hujambo!"
+      ]
     },
     "greet_solo": {
-      "en": ["Hello, I am Nuru. Let's have a short chat. There are no wrong answers.",
-             "I'm Nuru, nice to see you. Let's talk for a little while. There are no wrong answers."]
+      "en": [
+        "Hello, I am Nuru. Let's have a short chat. There are no wrong answers.",
+        "I'm Nuru, nice to see you. Let's talk for a little while. There are no wrong answers."
+      ]
     },
     "greet_group": {
-      "en": ["Hello everyone, I am Nuru. Let's discuss a question together. There are no wrong answers, and you can always pass.",
-             "I'm Nuru, and I'm happy you're here. Today we'll talk about a question together. There are no wrong answers, and you can always pass.",
-             "My name is Nuru. Let's have a good discussion together. Every idea counts, and you can always pass."]
+      "en": [
+        "Hello everyone, I am Nuru. Let's discuss a question together. There are no wrong answers, and you can always pass.",
+        "I'm Nuru, and I'm happy you're here. Today we'll talk about a question together. There are no wrong answers, and you can always pass.",
+        "My name is Nuru. Let's have a good discussion together. Every idea counts, and you can always pass."
+      ]
     },
     "_greet_reply_comment": "What the robot says back when someone answers the Kiswahili greeting (a random variant, in the language of the reply).",
     "greet_reply": {
-      "sw": ["Nzuri sana!", "Vizuri sana!", "Safi sana!"],
-      "en": ["Great to hear!", "Wonderful!", "Good to hear that!"]
+      "sw": [
+        "Nzuri sana!",
+        "Vizuri sana!",
+        "Safi sana!"
+      ],
+      "en": [
+        "Great to hear!",
+        "Wonderful!",
+        "Good to hear that!"
+      ]
     },
     "greet_reply_how": {
-      "sw": ["Mimi ni mzima, asante!", "Niko poa, asante kwa kuuliza!"],
-      "en": ["I'm doing well, thank you for asking!", "I'm great, thanks!"]
+      "sw": [
+        "Mimi ni mzima, asante!",
+        "Niko poa, asante kwa kuuliza!"
+      ],
+      "en": [
+        "I'm doing well, thank you for asking!",
+        "I'm great, thanks!"
+      ]
     },
     "_intro_comment": "Introductions after the greeting (discussion.introductions). {name} is filled in; names are never logged.",
     "intro_lead": {
-      "en": ["Before we start, I'd like to know who I'm talking with.", "First, let's get to know each other."]
+      "en": [
+        "Before we start, I'd like to know who I'm talking with.",
+        "First, let's get to know each other."
+      ]
     },
     "hello_plain": {
-      "en": ["Hello!", "Hi there!"]
+      "en": [
+        "Hello!",
+        "Hi there!"
+      ]
     },
     "ask_name": {
-      "en": ["What's your name?", "Can you tell me your name?"]
+      "en": [
+        "What's your name?",
+        "Can you tell me your name?"
+      ]
     },
     "ask_name_next": {
-      "en": ["And what's your name?", "And you, what's your name?"]
+      "en": [
+        "And what's your name?",
+        "And you, what's your name?"
+      ]
     },
     "nice_to_meet_name": {
-      "en": ["Nice to meet you, {name}!", "Welcome, {name}!", "Great to have you here, {name}!"],
-      "sw": ["Karibu sana, {name}!", "Nimefurahi kukutana nawe, {name}!"]
+      "en": [
+        "Nice to meet you, {name}!",
+        "Welcome, {name}!",
+        "Great to have you here, {name}!"
+      ],
+      "sw": [
+        "Karibu sana, {name}!",
+        "Nimefurahi kukutana nawe, {name}!"
+      ]
     },
     "nice_to_meet": {
-      "en": ["Nice to meet you!", "Welcome!"],
-      "sw": ["Karibu sana!", "Nimefurahi kukutana nawe!"]
+      "en": [
+        "Nice to meet you!",
+        "Welcome!"
+      ],
+      "sw": [
+        "Karibu sana!",
+        "Nimefurahi kukutana nawe!"
+      ]
     },
     "welcome": {
       "sw": "Karibu!",
@@ -256,6 +314,16 @@
     "resume": {
       "sw": "Karibuni tena, tuendelee.",
       "en": "Welcome back, let's continue."
+    },
+    "move_on": {
+      "en": "Let's go on to the next question."
+    },
+    "thinking": {
+      "en": [
+        "Mm.",
+        "Okay.",
+        "Mm-hmm."
+      ]
     }
   },
   "llm": {
@@ -345,6 +413,44 @@
     "between_steps": [
       0.6,
       1.2
+    ]
+  },
+  "_dialogue_comment": "Dynamic conversation (nuru/dialogue.py). When enabled AND a Groq API key is available (GROQ_API_KEY env var, or config/keys.json - gitignored), the robot replies to what people actually said: it reflects their idea, asks a short follow-up (solo only, at most max_followups per question) or kindly steers an off-topic remark back to the current question. The turn structure and the questions stay fixed. Without credentials, or if a call fails/times out, the scripted replies are used. The transcript is sent to the Groq API; set log_transcripts true only with consent.",
+  "dialogue": {
+    "enabled": true,
+    "model": "openai/gpt-oss-120b",
+    "effort": "low",
+    "timeout_s": 8.0,
+    "filler_after_s": 1.5,
+    "max_followups": 2,
+    "max_words": 30,
+    "history_turns": 6,
+    "max_failures": 3,
+    "log_transcripts": false
+  },
+  "_posture_comment": "Natural pose and posture (nuru/posture.py): small gaze micro-movements [amplitude m, min s, max s] per state, slight head tilt while listening, blink on big gaze shifts, gaze aversion while thinking. Paused during the C3 invitation cues so their timing is unchanged.",
+  "posture": {
+    "enabled": true,
+    "idle": [
+      0.03,
+      1.5,
+      3.5
+    ],
+    "listening": [
+      0.015,
+      1.8,
+      4.0
+    ],
+    "speaking": [
+      0.04,
+      1.0,
+      2.5
+    ],
+    "listen_tilt": true,
+    "blink_on_shift_m": 0.25,
+    "think_aversion_m": [
+      0.25,
+      0.18
     ]
   }
 }

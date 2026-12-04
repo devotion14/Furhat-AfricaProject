@@ -19,6 +19,14 @@ one-to-one cues; two or more get the culturally adapted Nuru group cues
 nod, bilingual prompt, gaze back to the group, and a gentle release that never
 insists. A newcomer is welcomed; when people leave the robot adapts or ends.
 
+Dynamic conversation (config "dialogue", nuru/dialogue.py): when on, the robot
+replies to WHAT was said, with a language model writing the words. The rules
+here still decide the turn structure: plan_dialogue() caps follow-ups per
+question and the task script fixes the questions, so the talk stays on topic.
+Natural posture (config "posture", nuru/posture.py): micro gaze movements,
+listening head tilt, blinks on gaze shifts, gaze aversion while thinking;
+switched off during the choreographed C3 invitation cues.
+
 Failure handling by design (see plan_after_listen):
   * silence      -> solo: "Sorry, I didn't catch that", one retry, then move on
                     group: gentle release "Hakuna shida", invite nobody twice
@@ -39,8 +47,10 @@ import time
 from dataclasses import dataclass, field
 
 from .cues import CUSTOM_GESTURES, lerp, nearest_neighbour, pick_prompt, pick_release, resolve_gesture
+from .dialogue import Dialogue, Reply
 from .eventlog import EventLog
 from .perception import PeopleTracker, Percept
+from .posture import Posture
 
 log = logging.getLogger("nuru.live")
 
@@ -125,12 +135,30 @@ def plan_after_listen(status: str, mode: str, attempt: int, invited: bool) -> De
     return Decision("release", mode=mode, reason="silent again -> move on")
 
 
+def plan_dialogue(reply: Reply, n_followups: int, max_followups: int, mode: str) -> Decision:
+    """After the person spoke and the model drafted a reply: what happens next?
+    The model proposes; this rule decides. It keeps the conversation moving
+    through the task script, however chatty or off-topic the exchange gets."""
+    if reply.source != "model":
+        return Decision("acknowledge", mode=mode, reason=f"no model reply ({reply.error or 'off'}) -> scripted thanks")
+    if mode == "group":
+        # Never press an individual (C3); a redirect restates the question to everyone.
+        return Decision("respond", mode=mode,
+                        reason=f"group: {reply.kind}{'' if reply.on_topic else ' (off topic)'}, then the invitation step")
+    if reply.kind in ("follow_up", "redirect") and n_followups < max_followups:
+        why = "off topic -> back to the question" if reply.kind == "redirect" else "on topic -> deepen their idea"
+        return Decision(reply.kind, mode=mode, reason=f"{why} ({n_followups + 1}/{max_followups})")
+    if reply.kind == "redirect":
+        return Decision("move_on", mode=mode, reason="still off topic after the follow-up limit -> next question")
+    return Decision("respond", mode=mode, reason=f"{reply.kind} -> next question")
+
+
 # =============================================================================
 # ACT: turning decisions into robot behaviour, and running the loop.
 # =============================================================================
 class LiveSession:
     def __init__(self, cfg, robot, sense: PeopleTracker | None = None, seed: int | None = None,
-                 verbose: bool = True, speed: float = 1.0, group: str = "LIVE"):
+                 verbose: bool = True, speed: float = 1.0, group: str = "LIVE", dialogue_client=None):
         self.cfg, self.robot = cfg, robot
         self.L = cfg.live
         self.rng = random.Random(seed)
@@ -146,6 +174,9 @@ class LiveSession:
         self.last: Percept = Percept(time.time())
         self._scan_i = 0
         self.n_sessions = 0
+        self.posture = Posture(robot, self.L.get("posture"), seed=seed)
+        self.task = cfg.tasks["tasks"][self.L.get("task", "T3")]
+        self.dialogue = Dialogue(self.L.get("dialogue"), self.task, client=dialogue_client)
 
     # -- helpers -------------------------------------------------------------
     def _print(self, tag, msg):
@@ -212,6 +243,7 @@ class LiveSession:
     def say_line(self, key, langs=("sw", "en")):
         line = (self.L.get("lines") or {}).get(key, {})
         self.led("speaking")
+        self.posture.set_state("speaking")
         for lang in langs:
             text = line.get(lang)
             if isinstance(text, list):                 # several variants: pick one (less robotic)
@@ -220,8 +252,10 @@ class LiveSession:
                 self._print("ACT", f"say ({lang}) {text}")
                 self.log.write("robot_say", value=text, lang=lang)
                 self.robot.say(text, lang=lang, blocking=True)
+        self.posture.set_state("idle")
 
     def look(self, point, what=""):
+        self.posture.focus(point)
         self.robot.attend_location(point)
         if what:
             self._print("ACT", f"look at {what}")
@@ -234,10 +268,14 @@ class LiveSession:
 
     def listen(self, mode, who="") -> dict:
         self.led("listening")
+        self.posture.set_state("listening")
         self._print("SENSE", f"listening{' to ' + who if who else ''} (max {self.L.get('listen_timeout_s', 20)} s)")
-        r = self.robot.listen_timed(self.L.get("listen_language", "en-US"), float(self.L.get("listen_timeout_s", 20)))
+        r = self.robot.listen_timed(self.L.get("listen_language", "en-US"), float(self.L.get("listen_timeout_s", 20)),
+                                    keep_text=self.dialogue.enabled)
         self.led("idle")
-        self._print("SENSE", f"heard: {r['status']} ({r['duration_s']:.1f} s)")
+        self.posture.set_state("idle")
+        words = f' "{r["text"]}"' if r.get("text") else ""
+        self._print("SENSE", f"heard: {r['status']} ({r['duration_s']:.1f} s){words}")
         self.log.write("listen", who, r["status"], duration_s=round(r["duration_s"], 2), mode=mode)
         return r
 
@@ -246,7 +284,9 @@ class LiveSession:
         """Nobody there: slow look-around so the robot appears alive and finds people."""
         self.led("idle")
         xs = (-0.6, 0.0, 0.6, 0.0)
-        self.robot.attend_location((xs[self._scan_i % len(xs)], 0.0, 1.5))
+        point = (xs[self._scan_i % len(xs)], 0.0, 1.5)
+        self.posture.focus(point)
+        self.robot.attend_location(point)
         self._scan_i += 1
 
     def act_beckon(self, p: Percept, pid: str):
@@ -335,15 +375,19 @@ class LiveSession:
         if p.n > 1:
             self.look(self.centre(p), "the group")
 
-    def act_acknowledge(self, p: Percept, pid: str | None, heard_s: float, mode: str):
-        """Immediate feedback that the robot heard the person (content is not used)."""
+    def _credit(self, pid: str | None, heard_s: float):
         if pid:
             self.mem.heard_s[pid] = self.mem.heard_s.get(pid, 0.0) + heard_s
-            x = p.get(pid)
-            if x:
-                self.look(x.location)
         else:
             self.mem.group_heard_s += heard_s
+
+    def act_acknowledge(self, p: Percept, pid: str | None, heard_s: float, mode: str, credit: bool = True):
+        """Immediate scripted feedback that the robot heard the person."""
+        if credit:
+            self._credit(pid, heard_s)
+        x = p.get(pid) if pid else None
+        if x:
+            self.look(x.location)
         nod = "NuruSoftNod" if mode == "group" else "Nod"
         self.robot.gesture(resolve_gesture(nod), blocking=False)
         self.say_line("ack_group" if (mode == "group" and not pid) else "ack")
@@ -351,6 +395,12 @@ class LiveSession:
     def act_invite(self, p: Percept, pid: str, profile: dict):
         """C3 invitation with LIVE face positions instead of fixed seats.
         Same cue order as cues.perform_invitation; the listening part is ours."""
+        with self.posture.hold():                  # the cue timing is the manipulation: no micro-motion
+            self._act_invite(p, pid, profile)
+        x = p.get(pid)
+        self.posture.focus(self.centre(p) if profile.get("gaze_during_wait") == "group" or not x else x.location)
+
+    def _act_invite(self, p: Percept, pid: str, profile: dict):
         seats = {x.id: x.location for x in p.people}
         centre = self.centre(p)
         self.mem.invited.append(pid)
@@ -389,6 +439,52 @@ class LiveSession:
         else:
             self.say_line("release_solo")
 
+    # -- dynamic conversation -------------------------------------------------
+    def think_reply(self, question: str, text: str, mode: str, allow_follow_up: bool) -> Reply:
+        """Ask the model for a reply while the robot visibly thinks (gaze aversion).
+        A short filler is spoken if the model is slow, so the pause never feels dead."""
+        box: dict = {}
+        th = threading.Thread(target=lambda: box.update(r=self.dialogue.respond(question, text, mode, allow_follow_up)),
+                              daemon=True, name="nuru-think")
+        with self.posture.thinking():
+            th.start()
+            th.join(float(self.dialogue.cfg.get("filler_after_s", 1.5)))
+            if th.is_alive():
+                fillers = ((self.L.get("lines") or {}).get("thinking") or {}).get("en") or []
+                if isinstance(fillers, str):
+                    fillers = [fillers]
+                if fillers:
+                    self.say_line_text(self.rng.choice(fillers))
+            th.join(self.dialogue.timeout_s + 1.0)
+        return box.get("r") or self.dialogue.fallback("timeout")
+
+    def respond_to(self, p: Percept, pid: str | None, question: str, r: dict, mode: str,
+                   n_followups: int, max_followups: int) -> Decision:
+        """The person spoke: backchannel at once, then reply to what they said."""
+        self._credit(pid, r["duration_s"])
+        text = r.get("text", "")
+        if not (self.dialogue.enabled and text):
+            self.act_acknowledge(p, pid, r["duration_s"], mode, credit=False)
+            return Decision("acknowledge", mode=mode)
+        self.robot.gesture(resolve_gesture("NuruSoftNod" if mode == "group" else "Nod"), blocking=False)
+        reply = self.think_reply(question, text, mode, allow_follow_up=(mode == "solo" and n_followups < max_followups))
+        d = plan_dialogue(reply, n_followups, max_followups, mode)
+        self._decided(d)
+        extra = {"utterance": text} if self.dialogue.cfg.get("log_transcripts") else {}
+        self.log.write("dialogue", pid or "", reply.kind, on_topic=reply.on_topic, source=reply.source,
+                       latency_s=round(reply.latency_s, 2), error=reply.error, **extra)
+        if d.action == "acknowledge":
+            self.act_acknowledge(p, pid, r["duration_s"], mode, credit=False)
+        elif d.action == "move_on":
+            self.say_line("move_on", ("en",))
+        else:
+            x = p.get(pid) if pid else None
+            self.look(x.location if x else self.centre(p), pid or "the group")
+            if reply.gesture:
+                self.robot.gesture(resolve_gesture(reply.gesture), blocking=False)
+            self.say_line_text(reply.say)
+        return d
+
     # -- the interaction -----------------------------------------------------
     def ask(self, p: Percept, question: str, mode: str):
         group_prof = self.cfg.profile(self.L.get("group_profile", "c3"))
@@ -402,7 +498,9 @@ class LiveSession:
             self._print("ACT", f"say (en) {question}")
             self.log.write("task_question", x.id, question, mode=mode)
             self.robot.say(question, "en", blocking=True)
-            for attempt in range(2):
+            max_fu = int(self.dialogue.cfg.get("max_followups", 2))
+            repeat, attempt, n_fu = question, 0, 0    # repeat = what to say again after a repair
+            while not self.stop_event.is_set():
                 r = self.listen(mode, x.id)
                 if self.percept().n == 0 and r["status"] != "speech":
                     self._decided(Decision("farewell", reason="person left while the robot was listening"))
@@ -410,11 +508,17 @@ class LiveSession:
                 d = plan_after_listen(r["status"], mode, attempt, invited=True)
                 self._decided(d)
                 if d.action == "acknowledge":
-                    self.act_acknowledge(self.last, x.id, r["duration_s"], mode)
+                    nxt = self.respond_to(self.last, x.id, question, r, mode, n_fu, max_fu)
+                    if nxt.action in ("follow_up", "redirect"):
+                        n_fu, attempt = n_fu + 1, 0
+                        repeat = question if nxt.action == "redirect" else None
+                        continue
                     return
                 if d.action in ("repair", "repair_tech"):
                     self.say_line(d.action, ("en",))
-                    self.say_line_text(question)          # repeat the question once
+                    if repeat:
+                        self.say_line_text(repeat)        # repeat the question once
+                    attempt += 1
                     continue
                 if d.action == "repair_tech_move_on":
                     self.say_line("repair_tech", ("en",))
@@ -434,7 +538,7 @@ class LiveSession:
         d = plan_after_listen(r["status"], mode, 0, invited=False)
         self._decided(d)
         if d.action == "acknowledge":
-            self.act_acknowledge(self.last, None, r["duration_s"], mode)
+            self.respond_to(self.last, None, question, r, mode, 0, 0)
         elif d.action == "repair_tech_move_on":
             self.say_line("repair_tech", ("en",))
         p = self.percept()
@@ -448,7 +552,7 @@ class LiveSession:
         d = plan_after_listen(r["status"], mode, 0, invited=True)
         self._decided(d)
         if d.action == "acknowledge":
-            self.act_acknowledge(self.last, pid, r["duration_s"], mode)
+            self.respond_to(self.last, pid, question, r, mode, 0, 0)
         elif d.action == "repair_tech_move_on":
             self.say_line("repair_tech", ("en",))
             self.act_release(self.last, mode, group_prof)
@@ -464,7 +568,8 @@ class LiveSession:
             self.run_sessions(p, mode)
             self.log.write("interaction_end")
             return
-        task = self.cfg.tasks["tasks"][self.L.get("task", "T3")]
+        task = self.task
+        self.dialogue.reset()
         self.look(self.centre(p), "")
         self.say_line_text(task["intro"])
         for q in task["questions"][: int(self.L.get("n_questions", 2))]:
@@ -494,9 +599,11 @@ class LiveSession:
 
     def say_line_text(self, text, lang="en"):
         self.led("speaking")
+        self.posture.set_state("speaking")
         self._print("ACT", f"say ({lang}) {text}")
         self.log.write("robot_say", value=text, lang=lang)
         self.robot.say(text, lang=lang, blocking=True)
+        self.posture.set_state("idle")
 
 
     # =========================================================================
@@ -1346,6 +1453,7 @@ class LiveSession:
             if p.n == 0:
                 return
             near = p.nearest()
+            self.posture.focus(near.location)
             self.robot.attend_location(near.location)    # keeps following, but does not restart
             self._sleep(1.0)
 
@@ -1369,7 +1477,11 @@ class LiveSession:
                     for _ in sys.stdin:
                         self._enter.set()
                 threading.Thread(target=watch_enter, daemon=True, name="nuru-enter").start()
+        self.posture.start()
         self._print("INFO", "live mode: waiting for people (Ctrl+C to stop)")
+        dlg = (f"ON ({self.dialogue.model})" if self.dialogue.enabled else
+               "off, scripted replies" + (f" ({self.dialogue.last_error})" if self.dialogue.last_error else ""))
+        self._print("INFO", f"dialogue: {dlg} | posture: {'on' if self.posture.enabled else 'off'}")
         self.log.write("session_start", value={"mode": "live"})
         try:
             while not self.stop_event.is_set():
@@ -1389,6 +1501,7 @@ class LiveSession:
                     if d.action == "idle":
                         pass
                     elif d.action == "watch":
+                        self.posture.focus(p.get(d.target).location)
                         self.robot.attend_location(p.get(d.target).location)
                         self._sleep(0.5)
                     elif d.action == "beckon":
@@ -1413,6 +1526,7 @@ class LiveSession:
                 self.listener.stop()
             if getattr(self, "cam", None) is not None:
                 self.cam.stop()
+            self.posture.stop()
             self.led("idle")
             self.log.write("session_end")
             self.log.close()
@@ -1458,6 +1572,12 @@ SCENARIOS = {
                  [("speech", 2.0), ("speech", 2.0), ("silence", 0), ("speech", 1.0)]),
     "far": ([(1, [_face("p1", 0.2, 2.2)]), (25, [_face("p1", 0.1, 1.1)]), (70, [])],
             [("speech", 1.5), ("speech", 1.5)]),
+    # Dialogue rehearsal (needs "dialogue.enabled" + an API key, else scripted replies).
+    "talk": ([(1, [_face("p1", 0.0, 1.0)]), (90, [])],
+             [("speech", 3.0, "I think we need more story books, and maybe comfortable chairs"),
+              ("speech", 2.5, "Because at home there is no quiet place to read"),
+              ("speech", 2.0, "Do you like football? Who will win the league?"),
+              ("speech", 2.5, "Science books first, and books in Kiswahili for the young ones")]),
     "failures": ([(1, [_face("p1", 0.0, 1.0)]), (40, [])],
                  [("error", 0), ("speech", 1.0), ("silence", 0), ("silence", 0)]),
 }

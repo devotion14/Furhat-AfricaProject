@@ -14,7 +14,7 @@ Part B is answered without help.
 ## 0. Demo-day checklist
 
 ```powershell
-python -m pytest -q                               # 21 tests should pass
+python -m pytest -q                               # 27 tests should pass
 python -m nuru check                              # robot reachable, voices, gestures, speech
 python -m nuru live --mock --scenario group       # rehearsal without the robot (also: solo, newcomer, far, failures)
 python -m nuru live                               # THE DEMO: then nobody touches the laptop
@@ -84,10 +84,18 @@ the SDK web UI) counts for "runs at least once", plus the submitted video.
 | Face detection and tracking | model, pretrained, runs on the robot |
 | Speech recognition | model, cloud, used only as a speech/silence detector |
 | Speech synthesis (AsiliaNeural en-KE, ZuriNeural sw-KE) | model, Azure neural TTS |
+| Reply wording when `dialogue.enabled` (gpt-oss-120b, via the Groq API) | model, cloud, constrained (see Q3) |
+| Natural posture: micro gaze, listening tilt, blinks, gaze aversion (`nuru/posture.py`) | hand-written |
 | Perception filtering, all decision rules, cue sequences, timing | hand-written |
 
-There is no language model. The robot speaks only fixed lines from `config/live.json`,
-`config/tasks.json` and `config/profiles.json`.
+**Two modes, one switch** (`config/live.json` → `dialogue.enabled`, and it only turns on when a Groq key
+is available: `GROQ_API_KEY` or the gitignored `config/keys.json`). *Scripted:* no language model; the robot speaks only fixed lines from
+`config/live.json`, `config/tasks.json` and `config/profiles.json`. *Dialogue:* after someone speaks,
+a language model writes the words of the reply (reflect the idea, one short follow-up, or steer an
+off-topic remark back to the question). The model never decides turn-taking: who is invited, the
+cues, the questions and when to move on are still the hand-written `plan_*` rules
+(`plan_dialogue` caps follow-ups per question). **Decide as a team which mode you demo and answer
+Q3/Q4 for that mode.**
 
 ---
 
@@ -104,8 +112,9 @@ There is no language model. The robot speaks only fixed lines from `config/live.
 ### 2. Social adaptation (target: A)
 
 * **The feature:** the number of people present, from the camera, plus who arrived when and who
-  has been heard. It is never based on what people say. The ASR transcript is discarded in
-  `listen_timed`; we keep only spoke / silent / error and the duration.
+  has been heard. It is never based on what people say. Turn-taking uses only spoke / silent / error and the
+  duration from `listen_timed`; the words (dialogue mode only) change the *wording* of a reply, never
+  who is addressed or which cue is used.
 * **Visible effect:**
 
   | | 1 person (solo) | 2+ people (group, Nuru C3 cues) |
@@ -175,15 +184,24 @@ speech recognition and the voices. Everything that decides is hand-written (see 
 The face tracker receives camera images, on the robot. We receive only ids and 3-D positions, and we
 filter them: malformed entries are dropped, nothing beyond 2.5 m counts, a face must be seen for 1 s
 to count and missing for 3 s to be gone. The ASR receives audio. Its transcript is reduced to
-speech / silence / error, so no recognised word can change what the robot does. The TTS receives
-only our fixed scripted lines. No model output is spoken or turned into an action directly.
+speech / silence / error for every turn-taking decision. The TTS receives only our fixed scripted
+lines in scripted mode.
+*Dialogue mode:* the language model (gpt-oss-120b on Groq) receives the task, the current question, the last few exchanges and the
+learner's transcript inside `<utterance>` tags, marked as data, not instructions. Its output is
+boxed in four times (`nuru/dialogue.py`): a system prompt fixed to the topic; a strict JSON schema (`kind`
+is follow_up / acknowledge / redirect, `gesture` comes from a whitelist); code checks in
+`validate_reply` (length cap, off-topic forces a redirect that restates the exact current question,
+no follow-up where it isn't allowed); and the rule `plan_dialogue`, which caps follow-ups and never
+lets the model skip or add questions or press an individual in a group. On any error, timeout or
+refusal the robot uses the scripted "Asante" line instead.
 
 **Q4. What data leaves the laptop or robot, where does it go, and did the people in the video know?**
 Camera images stay on the robot. Face positions go robot → laptop over the local network. Audio goes
 robot → the cloud speech-recognition service configured on the Furhat, and the transcript comes
-back. Our code discards it. The robot's lines go to Microsoft's Azure TTS as text. The laptop CSV log
+back. In scripted mode our code discards it; in dialogue mode it is also sent to the Groq API
+to write the reply. The robot's lines go to Microsoft's Azure TTS as text. The laptop CSV log
 (`logs/nuru_LIVE_*.csv`) holds anonymous face ids, times, durations and the robot's lines: no
-images, audio or transcripts.
+images or audio, and no transcripts unless `dialogue.log_transcripts` is switched on.
 *Each of us must answer the last part truthfully* (who was filmed, whether they were told and
 agreed). Check which recogniser the robot uses (web UI → settings) before the demo.
 

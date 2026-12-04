@@ -110,13 +110,14 @@ class FurhatRobot:
     # Messages Furhat returns instead of a transcript.
     NO_SPEECH = {"", "SILENCE", "NOMATCH", "INTERRUPTED", "ERROR"}
 
-    def listen_timed(self, lang: str = "en-US", timeout_s: float = 12.0) -> dict:
+    def listen_timed(self, lang: str = "en-US", timeout_s: float = 12.0, keep_text: bool = False) -> dict:
         """Listen once. Returns {"status": speech|silence|error, "duration_s", "n_words"}.
 
-        The transcript itself is deliberately NOT returned: the live loop only
-        uses whether, and for how long, the person spoke (a perceived feature),
-        never what they said. Hard timeout: the call can never block longer
-        than timeout_s, after which listening is stopped on the robot.
+        By default the transcript is NOT returned: turn-taking only uses whether,
+        and for how long, the person spoke. With keep_text=True (dialogue mode,
+        config/live.json -> "dialogue") the words are added as "text" so the
+        robot can reply to what was said. Hard timeout: the call can never block
+        longer than timeout_s, after which listening is stopped on the robot.
         """
         t0 = time.time()
         res = self._call("GET", "/listen", params={"language": lang}, timeout=timeout_s)
@@ -127,11 +128,15 @@ class FurhatRobot:
         msg = str(res.get("message", "")).strip()
         if msg.upper() in self.NO_SPEECH:
             return {"status": "silence", "duration_s": dur, "n_words": 0}
-        return {"status": "speech", "duration_s": dur, "n_words": len(msg.split())}
+        out = {"status": "speech", "duration_s": dur, "n_words": len(msg.split())}
+        if keep_text:
+            out["text"] = msg
+        return out
 
     # -- gaze / head ---------------------------------------------------------
-    def attend_location(self, point) -> bool:
-        return self._ok(self._call("POST", "/attend", params={"location": fmt_point(point)}))
+    def attend_location(self, point, micro: bool = False) -> bool:
+        """micro=True marks small posture movements (nuru/posture.py); same call."""
+        return self._ok(self._call("POST", "/attend", params={"location": fmt_point(point)}, timeout=5 if micro else None))
 
     def attend_user(self, user_id: str) -> bool:
         return self._ok(self._call("POST", "/attend", params={"userid": user_id}))
@@ -145,6 +150,15 @@ class FurhatRobot:
 
     def led(self, r: int = 0, g: int = 0, b: int = 0) -> bool:
         return self._ok(self._call("POST", "/led", params={"red": r, "green": g, "blue": b}))
+
+
+MOCK_ANSWERS = [
+    "maybe more story books in Kiswahili",
+    "we could have a reading club after class",
+    "computers so we can read online",
+    "I think a quiet place to do homework",
+    "books about science and farming",
+]
 
 
 class MockRobot:
@@ -162,6 +176,7 @@ class MockRobot:
         self.scene: list[dict] = []
         self.heard: list[tuple[str, float]] = []
         self.camera_ok = True
+        self._n_answers = 0
 
     def _do(self, *action):
         self.actions.append((time.time(), *action))
@@ -185,17 +200,36 @@ class MockRobot:
     def stop_speaking(self): return self._do("say_stop")
     def listen(self, lang="en-US"): return ""
 
-    def listen_timed(self, lang="en-US", timeout_s=12.0):
-        status, secs = self.heard.pop(0) if self.heard else ("silence", 0.0)
+    def listen_timed(self, lang="en-US", timeout_s=12.0, keep_text=False):
+        item = self.heard.pop(0) if self.heard else ("silence", 0.0)
+        status, secs = item[0], item[1]
+        if len(item) > 2:
+            text = item[2]
+        elif status == "speech":      # realistic stand-in learner answers (dialogue mode replies to these)
+            text = MOCK_ANSWERS[self._n_answers % len(MOCK_ANSWERS)]
+            self._n_answers += 1
+        else:
+            text = ""
         wait = secs if status == "speech" else min(timeout_s, 5.0)   # Furhat gives up after ~5 s of silence
-        self._do("listen", f"-> {status}")
+        self._do("listen", f"-> {status}" + (f": {text!r}" if keep_text and status == "speech" else ""))
         time.sleep(wait * self.speed)
-        return {"status": status, "duration_s": wait, "n_words": int(secs * 2.5) if status == "speech" else 0}
-    def attend_location(self, point): return self._do("attend", fmt_point(point))
+        out = {"status": status, "duration_s": wait, "n_words": int(secs * 2.5) if status == "speech" else 0}
+        if keep_text and status == "speech":
+            out["text"] = text
+        return out
+
+    def attend_location(self, point, micro=False):
+        if micro:   # posture micro-movements: recorded, but not printed (they are frequent)
+            self.actions.append((time.time(), "attend_micro", fmt_point(point)))
+            return True
+        return self._do("attend", fmt_point(point))
     def attend_user(self, user_id): return self._do("attend_user", user_id)
 
     def gesture(self, gesture, blocking=False):
         name = gesture["name"] if isinstance(gesture, dict) else gesture
+        if name in ("Blink", "NuruListenTilt", "NuruListenTiltRelease", "NuruThinking"):   # posture: not printed
+            self.actions.append((time.time(), "gesture", name))
+            return True
         return self._do("gesture", name)
 
     def led(self, r=0, g=0, b=0): return self._do("led", r, g, b)
