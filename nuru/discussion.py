@@ -129,6 +129,7 @@ class FloorState:
     last_is_question: bool = False    # the last human turn asked something (often of the robot)
     next_in_turn: str | None = None   # C1: next person in fixed order
     unattributed_s: float = 0.0       # speech we could not yet link to a face
+    just_spoke: set = field(default_factory=set)   # spoke last / in the last few seconds: never invite them
 
 
 @dataclass
@@ -162,7 +163,7 @@ def quiet_person(s: FloorState, R: dict) -> str | None:
     cands = [p for p in s.present
              if s.dwell_s.get(p, 0) >= R["quiet_after_s"]
              and s.heard_s.get(p, 0.0) < R["quiet_share"] * max(fair, 1.0)
-             and p != s.last_invited]
+             and p != s.last_invited and p not in s.just_spoke]
     if not cands:
         return None
     return min(cands, key=lambda p: (s.heard_s.get(p, 0.0), -s.dwell_s.get(p, 0)))

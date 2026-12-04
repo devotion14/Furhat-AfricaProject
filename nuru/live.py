@@ -658,15 +658,32 @@ class LiveSession:
             robot_turns_since_human=self.transcript.robot_turns_since_human(),
             unattributed_s=self._scale(self.transcript.unattributed_s()),
             last_is_question=self.transcript.last_is_question(),
-            next_in_turn=self._next_in_turn(p))
+            just_spoke=(spoke := self._just_spoke()),
+            next_in_turn=self._next_in_turn(p, skip=spoke))
 
-    def _next_in_turn(self, p: Percept) -> str | None:
-        """C1 (non-adaptive): the next person left-to-right after the last one invited."""
+    def _just_spoke(self) -> set:
+        """Who must not be invited now: the last person who spoke, and anyone who spoke in
+        the last just_spoke_s seconds (inviting someone who has just answered is awkward)."""
+        now, window = time.time(), float(self.D.get("just_spoke_s", 10.0))
+        human = [u for u in self.transcript.human() if u.person]
+        out = {u.person for u in human if self._scale(now - u.end) <= window}
+        if human:
+            out.add(human[-1].person)
+        return out
+
+    def _next_in_turn(self, p: Percept, skip: set | None = None) -> str | None:
+        """C1 (non-adaptive): the next person left-to-right after the last one invited,
+        skipping anyone who has just spoken."""
         order = [x.id for x in sorted(p.people, key=lambda x: x.location[0])]
         if not order:
             return None
         last = self.mem.invited[-1] if self.mem.invited else None
-        return order[(order.index(last) + 1) % len(order)] if last in order else order[0]
+        start = (order.index(last) + 1) % len(order) if last in order else 0
+        for k in range(len(order)):
+            cand = order[(start + k) % len(order)]
+            if cand not in (skip or set()):
+                return cand
+        return None
 
     def _seen_text(self, p: Percept) -> dict:
         seen = getattr(self, "_seen", {})

@@ -323,3 +323,15 @@ def test_answers_to_direct_questions_may_be_longer():
     b = Brain(Chat(), {"title": "T", "questions": ["Q1?"]}, {}, random.Random(0), 5.0)
     assert len(b.compose("answer", Transcript(), 2).text.split()) == 60
     assert len(b.compose("respond", Transcript(), 2).text.split()) <= 45
+
+
+def test_never_invite_someone_who_just_spoke():
+    from nuru.discussion import FloorState, plan_floor
+    s = FloorState(someone_speaking=False, robot_speaking=False, silence_s=3, since_robot_s=60,
+                   since_invite_s=60, elapsed_s=120, human_turns_since_robot=1,
+                   present=["a", "b"], dwell_s={"a": 120, "b": 120}, heard_s={"a": 50, "b": 2},
+                   just_spoke={"b"})
+    assert plan_floor(s).action != "invite"           # b is quiet overall, but just answered
+    s.just_spoke = {"a"}
+    d = plan_floor(s)
+    assert d.action == "invite" and d.target == "b"
