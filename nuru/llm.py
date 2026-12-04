@@ -278,20 +278,18 @@ class Transcriber:
         if not self.key:
             self.last_error = "no API key"
             return None
-        data = {"model": self.model, "response_format": "verbose_json", "temperature": "0"}
-        if self.prompt:
-            data["prompt"] = self.prompt
         try:
-            r = requests.post(self.url, headers={"Authorization": f"Bearer {self.key}"}, data=data,
-                              files={"file": ("utt.wav", to_wav(audio, sr), "audio/wav")}, timeout=self.timeout_s)
-            if r.status_code != 200:
-                self.last_error = f"HTTP {r.status_code}: {r.text[:200]}"
-                log.warning("transcription failed: %s", self.last_error)
+            j = self._request(audio, sr)
+            if j is None:
                 return None
-            j = r.json()
-            lang = str(j.get("language", "")).lower()
-            lang = norm_lang(lang) or "en"
+            lang = norm_lang(str(j.get("language", "")).lower()) or "en"
             text = speech_text(j, self.no_speech_max)
+            if lang not in ("en", "sw") and text:
+                # accented English (e.g. Nigerian, Ghanaian) is sometimes taken for Yoruba,
+                # Portuguese...: try again as English instead of throwing it away
+                j2 = self._request(audio, sr, language="en")
+                if j2 is not None:
+                    lang, text = "en", speech_text(j2, self.no_speech_max)
             if not plausible(text, lang, len(audio) / sr):
                 return {"text": "", "lang": lang, "rejected": text}
             return {"text": text, "lang": lang}
@@ -299,3 +297,17 @@ class Transcriber:
             self.last_error = str(e)
             log.warning("transcription failed: %s", e)
             return None
+
+    def _request(self, audio, sr, language: str | None = None) -> dict | None:
+        data = {"model": self.model, "response_format": "verbose_json", "temperature": "0"}
+        if self.prompt:
+            data["prompt"] = self.prompt
+        if language:
+            data["language"] = language
+        r = requests.post(self.url, headers={"Authorization": f"Bearer {self.key}"}, data=data,
+                          files={"file": ("utt.wav", to_wav(audio, sr), "audio/wav")}, timeout=self.timeout_s)
+        if r.status_code != 200:
+            self.last_error = f"HTTP {r.status_code}: {r.text[:200]}"
+            log.warning("transcription failed: %s", self.last_error)
+            return None
+        return r.json()

@@ -349,3 +349,20 @@ def test_pieces_of_one_sentence_become_one_turn():
     t.add(RobotTurn("Good point.", "opinion"))
     assert not t.add(Utterance(23.0, 24.0, "Thanks.", "en", "V2", "b"))        # after the robot: new turn
     assert t.human_turns_since_robot() == 1
+
+
+def test_accented_english_is_retried_as_english(monkeypatch):
+    import numpy as np
+    from nuru.llm import Transcriber
+    tr = Transcriber({"stt": {}})
+    tr.key = "x"
+    calls = []
+
+    def fake(audio, sr, language=None):
+        calls.append(language)
+        if language == "en":
+            return {"segments": [{"text": "We can use solar panels.", "no_speech_prob": 0.01}]}
+        return {"language": "yoruba", "segments": [{"text": "Wi kan yus sola panels.", "no_speech_prob": 0.01}]}
+    monkeypatch.setattr(tr, "_request", fake)
+    r = tr.transcribe(np.zeros(16000 * 3, np.float32))
+    assert calls == [None, "en"] and r == {"text": "We can use solar panels.", "lang": "en"}
