@@ -1,0 +1,703 @@
+---
+title: "When Robots Err: Trust, Engagement and Proximity in Human-Robot Interaction"
+subtitle: "Data analysis assignment -- Human Observations of Robot Errors (HORORR) datasets"
+author: "Celestine Kariuki"
+date: "`r format(Sys.Date(), '%d %B %Y')`"
+output:
+  pdf_document:
+    toc: true
+    number_sections: true
+    fig_caption: true
+    latex_engine: pdflatex
+header-includes:
+  - \usepackage{booktabs}
+  - \usepackage{float}
+  - \floatplacement{figure}{H}
+  - \usepackage{fvextra}
+  - \DefineVerbatimEnvironment{Highlighting}{Verbatim}{breaklines,commandchars=\\\{\}}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE,
+                      fig.align = "center", fig.width = 7, fig.height = 3.6,
+                      out.width = "92%")
+library(tidyverse)
+library(knitr)
+library(gridExtra)   # side-by-side panels (install.packages("gridExtra") if missing)
+
+# Colour-blind-safe categorical palette (validated: CVD separation passes).
+# Every figure is accompanied by a table with the same numbers.
+pal3 <- c("#257de0", "#f47230", "#00b894")
+pal_err <- c(no_error = "#257de0", error = "#f47230")
+theme_set(theme_minimal(base_size = 10) +
+            theme(panel.grid.minor = element_blank(),
+                  legend.position = "bottom",
+                  plot.title = element_text(face = "bold", size = 10)))
+
+# ---- APA formatting helpers -------------------------------------------------
+f2     <- function(x, d = 2) formatC(x, digits = d, format = "f")
+nolead <- function(x, d = 2) sub("^(-?)0\\.", "\\1.", f2(x, d))   # r = .45 (no leading zero)
+fp <- function(p) {
+  if (p < .001) "$p < .001$" else paste0("$p = ", nolead(p, 3), "$")
+}
+
+# Paired Wilcoxon signed-rank test, reported with z and effect size r = |z|/sqrt(N)
+wsr <- function(x, y, p_adj = NULL) {
+  t  <- wilcox.test(x, y, paired = TRUE, exact = FALSE)
+  d  <- x - y
+  nz <- sum(d != 0)
+  z  <- sign(t$statistic - nz * (nz + 1) / 4) * abs(qnorm(t$p.value / 2))
+  p  <- if (is.null(p_adj)) t$p.value else p_adj
+  r  <- abs(z) / sqrt(length(x))
+  list(V = unname(t$statistic), z = unname(z), p = t$p.value, p_use = p, r = unname(r),
+       n = length(x),
+       apa = paste0("$V = ", f2(t$statistic, 1), "$, $z = ", f2(z), "$, ", fp(p),
+                    ", $r = ", nolead(r), "$"))
+}
+
+# Median [IQR] string
+mdn_iqr <- function(x) paste0(f2(median(x), 1), " [", f2(quantile(x, .25), 1), ", ",
+                              f2(quantile(x, .75), 1), "]")
+```
+
+```{r load-data}
+# ---- Experiment 1: between-subjects -----------------------------------------
+d1 <- read.csv("data/dataset1.csv") %>%
+  mutate(r_model        = factor(r_model, levels = c("humanoid", "zoomorphic", "mechanomorphic")),
+         r_errors       = factor(r_errors, levels = c("no_error", "error")),
+         p_gender       = factor(p_gender, levels = c("F", "M", "NB", "SD", "N.R")),
+         interact_again = factor(interact_again, levels = c("yes", "no")))
+
+# ---- Experiment 2: within-subjects (long + wide hold the same data) ---------
+d2 <- read.csv("data/dataset2_long.csv") %>%
+  mutate(id          = factor(id),
+         task        = factor(task, levels = c("social", "competency")),
+         r_errors    = factor(r_errors, levels = c("no_error", "error")),
+         order_group = factor(order_group),
+         position    = factor(position),
+         condition   = interaction(task, r_errors, sep = " / "))
+w <- read.csv("data/dataset2_wide.csv")
+
+# Integrity checks: no missing values, balanced designs, long == wide.
+stopifnot(!anyNA(d1), !anyNA(d2), !anyNA(w),
+          all(table(d1$r_model, d1$r_errors) == 30),
+          all(table(d2$id) == 4))
+long_as_wide <- d2 %>%
+  select(id, task, r_errors, trust) %>%
+  pivot_wider(names_from = c(task, r_errors), values_from = trust,
+              names_prefix = "trust_") %>%
+  arrange(as.numeric(as.character(id)))
+stopifnot(all(long_as_wide$trust_competency_error == w$trust_competency_error))
+
+n1 <- nrow(d1); n2 <- nrow(w)
+```
+
+# Introduction
+
+Robots make mistakes, and how people react to them matters for how robots should be designed and
+deployed. Errors can lower **trust** because they are evidence that the robot is unreliable
+(Hancock et al., 2011; Lee & See, 2004). However, the effect may depend on *what* the error says about the robot.
+Salem et al. (2015) found that robot errors changed how people judged a robot but did not always
+change what people did with it. Mirnig et al. (2017) found that a robot making social errors was
+liked *more* (a "pratfall" effect). Errors also make a robot's behaviour less predictable, and that
+can make the robot seem more autonomous and human-like (Salem et al., 2013). Finally, a robot's
+**appearance** affects how close people are willing to come to it (Walters et al., 2008; Mumm &
+Mutlu, 2011).
+
+This report analyses two (fictitious) HORORR experiments:
+
+* **Experiment 1** (between-subjects, $N = `r n1`$): each participant interacted with one robot that
+  was either *humanoid*, *zoomorphic* or *mechanomorphic* and either made errors or did not (a
+  $3 \times 2$ design with 30 participants per cell).
+* **Experiment 2** (within-subjects, $N = `r n2`$): every participant interacted with the same
+  humanoid robot four times, in a $2 \times 2$ design: task (*social* vs. *competency*) by
+  errors (*error* vs. *no error*). The order was counterbalanced (groups A to D).
+
+## Research questions and hypotheses
+
+**RQ1 -- Does the effect of robot errors on trust depend on the type of task? (Experiment 2,
+within-subjects, ordinal data)**
+
+* *Dependent variable:* trust rating (1-7). Trust is the main outcome in the robot-error
+  literature because it decides whether people will rely on a robot. An error is direct evidence
+  about reliability, so trust is the rating most likely to react to errors.
+* *Independent variables:* robot errors (error vs. no error) and task (social vs. competency).
+  In a **competency** task the robot's job is to perform correctly, so an error directly shows
+  it is incompetent. In a **social** task the goal is pleasant interaction, so an error is less
+  informative about reliability and may even seem endearing (the pratfall effect).
+* **H1a:** Trust is lower after interacting with the robot that makes errors than with the
+  error-free robot.
+* **H1b (interaction):** The drop in trust caused by errors is larger in the competency task than
+  in the social task.
+
+**RQ2 -- How do robot errors change how long people engage with a robot and how much agency they
+attribute to it? (Experiment 2, within-subjects, non-normal data)**
+
+* *Dependent variables:* interaction length (minutes) is a **behavioural** measure of engagement.
+  It does not depend on self-report: people who find a robot frustrating should simply stop
+  interacting with it sooner. Perceived agency (1-7) captures whether the robot seems to "act on
+  its own".
+* *Independent variable:* robot errors. A robot that fails makes the interaction less rewarding,
+  so people should end it sooner. Unexpected, imperfect behaviour also makes the robot less
+  predictable and more "human-like", which raises the impression of agency (Salem et al., 2013).
+* **H2a:** Interactions with the robot that makes errors are shorter than with the error-free
+  robot.
+* **H2b:** The robot that makes errors is rated as having *more* agency than the error-free robot.
+
+**RQ3 -- Does robot appearance affect how close people approach a robot and whether they want
+to interact with it again, and do errors change this? (Experiment 1, between-subjects)**
+
+* *Dependent variables:* interpersonal distance (cm) is the standard proxemics measure of
+  comfort with a robot (Mumm & Mutlu, 2011). Willingness to interact again (yes/no) is a
+  behavioural intention.
+* *Independent variables:* robot appearance and errors. Robots with familiar, life-like social
+  cues (humanoid, zoomorphic) invite closer, social-distance approaches. A machine-like
+  (mechanomorphic) robot looks more like industrial equipment, so people should keep it at a
+  safer distance and be less keen to meet it again (Walters et al., 2008). Errors should
+  increase distance because a faulty robot seems less safe.
+* **H3a:** Participants keep a larger distance from the mechanomorphic robot than from the
+  humanoid and zoomorphic robots.
+* **H3b:** Participants keep a larger distance from a robot that makes errors. We test whether
+  this error effect differs between appearances (interaction) without a directional prediction.
+* **H3c:** Willingness to interact again depends on robot appearance and is lowest for the
+  mechanomorphic robot. Because errors should also lower willingness, we test the appearance
+  $\times$ errors interaction here too. A machine-like robot has no social appeal to make up for
+  a failure, so its errors may weigh more.
+
+All tests are two-sided with $\alpha = .05$. When one hypothesis family needs several
+follow-up tests, the $p$-values are Holm-corrected.
+
+# Descriptive statistics
+
+## Participants
+
+```{r demographics}
+demo <- bind_rows(
+  d1 %>% mutate(exp = "Exp. 1"),
+  w  %>% mutate(exp = "Exp. 2")
+) %>% group_by(exp) %>%
+  summarise(N = n(),
+            `Age M (SD)` = paste0(f2(mean(p_age), 1), " (", f2(sd(p_age), 1), ")"),
+            `Age range` = paste0(min(p_age), "-", max(p_age)),
+            `Female` = sum(p_gender == "F"), `Male` = sum(p_gender == "M"),
+            `Non-binary` = sum(p_gender == "NB"), `Self-describe` = sum(p_gender == "SD"),
+            `Not reported` = sum(p_gender == "N.R"),
+            `Experience Mdn [IQR]` = mdn_iqr(p_experience))
+kable(demo, booktabs = TRUE, col.names = c("Sample", names(demo)[-1]), align = "lrcccccccc",
+      caption = "Participant demographics. Robot experience is rated from 1 (none) to 7 (very experienced).")
+```
+
+```{r fig-sample, fig.height = 2.8, fig.cap = "Sample composition (categorical variables). Left: gender counts in each experiment. Right: robot experience (1-7) counts."}
+g1 <- bind_rows(d1 %>% transmute(exp = "Exp. 1", p_gender),
+                w  %>% transmute(exp = "Exp. 2", p_gender = factor(p_gender, levels = levels(d1$p_gender)))) %>%
+  count(exp, p_gender, .drop = FALSE) %>%
+  ggplot(aes(p_gender, n, fill = exp)) +
+  geom_col(position = position_dodge(width = .8), width = .75) +
+  scale_fill_manual(values = pal3[1:2], name = NULL) +
+  labs(x = "Gender", y = "Count", title = "Gender")
+g2 <- bind_rows(d1 %>% transmute(exp = "Exp. 1", p_experience),
+                w  %>% transmute(exp = "Exp. 2", p_experience)) %>%
+  count(exp, p_experience) %>%
+  ggplot(aes(factor(p_experience), n, fill = exp)) +
+  geom_col(position = position_dodge(width = .8), width = .75) +
+  scale_fill_manual(values = pal3[1:2], name = NULL) +
+  labs(x = "Previous experience with robots", y = "Count", title = "Robot experience")
+grid.arrange(g1, g2, ncol = 2)
+```
+
+```{r}
+# Experience vs. trust (Exp. 2) -- reported in the text as a covariate check
+w$trust_mean <- rowMeans(w[, grep("^trust_", names(w))])
+ct_exp <- cor.test(w$p_experience, w$trust_mean, method = "spearman", exact = FALSE)
+```
+
+## Experiment 2: trust, interaction length, agency and distance
+
+Table 2 summarises the four measurements for each of the four within-subject conditions.
+Because the ratings are on 7-point ordinal scales and interaction length is right-skewed, both
+means/SDs and medians/IQRs are given.
+
+```{r desc2}
+desc2 <- d2 %>%
+  pivot_longer(c(trust, liking, agency, interaction_length, distance), names_to = "variable") %>%
+  group_by(variable, task, r_errors) %>%
+  summarise(`M (SD)` = paste0(f2(mean(value)), " (", f2(sd(value)), ")"),
+            `Mdn [IQR]` = mdn_iqr(value), .groups = "drop") %>%
+  mutate(variable = factor(variable, levels = c("trust", "liking", "agency", "interaction_length", "distance"),
+                           labels = c("Trust (1-7)", "Liking (1-7)", "Agency (1-7)",
+                                      "Interaction length (min)", "Distance (cm)"))) %>%
+  arrange(variable, task, r_errors) %>%
+  mutate(r_errors = recode(r_errors, no_error = "no error"))
+kable(desc2, booktabs = TRUE, col.names = c("Variable", "Task", "Robot", "M (SD)", "Mdn [IQR]"),
+      caption = paste0("Experiment 2 descriptive statistics per condition (N = ", n2, " participants, each measured in every condition)."))
+```
+
+```{r fig-trust, fig.height = 3.2, fig.cap = "Experiment 2: trust ratings per condition. Boxes show median and IQR; dots are individual participants (jittered); diamonds are means. Errors lower trust strongly in the competency task but hardly in the social task."}
+d2 %>%
+  ggplot(aes(task, trust, fill = r_errors)) +
+  geom_boxplot(width = .55, alpha = .35, outlier.shape = NA, position = position_dodge(.7)) +
+  geom_point(aes(colour = r_errors), position = position_jitterdodge(jitter.width = .18, jitter.height = .12, dodge.width = .7),
+             size = 1.1, alpha = .7) +
+  stat_summary(fun = mean, geom = "point", shape = 23, size = 2.6, colour = "#191919",
+               position = position_dodge(.7)) +
+  scale_fill_manual(values = pal_err, labels = c("No error", "Error"), name = "Robot") +
+  scale_colour_manual(values = pal_err, labels = c("No error", "Error"), name = "Robot") +
+  scale_y_continuous(breaks = 1:7, limits = c(.8, 7.2)) +
+  labs(x = "Task", y = "Trust (1-7)")
+```
+
+```{r fig-len, fig.height = 3.2, fig.cap = "Experiment 2: interaction length. Left: the distribution of all 160 interactions is strongly right-skewed. Right: interaction length per condition (log scale)."}
+h <- ggplot(d2, aes(interaction_length)) +
+  geom_histogram(binwidth = 2, boundary = 0, fill = pal3[1], colour = "white") +
+  labs(x = "Interaction length (min)", y = "Count", title = "Distribution")
+b <- ggplot(d2, aes(task, interaction_length, fill = r_errors)) +
+  geom_boxplot(width = .55, alpha = .5, position = position_dodge(.7), outlier.size = 1) +
+  scale_y_log10() +
+  scale_fill_manual(values = pal_err, labels = c("No error", "Error"), name = "Robot") +
+  labs(x = "Task", y = "Interaction length (min, log scale)", title = "By condition")
+grid.arrange(h, b, ncol = 2, widths = c(1, 1.2))
+```
+
+```{r fig-agency-dist, fig.height = 3.2, fig.cap = "Experiment 2: perceived agency (left) and distance kept from the robot (right) per condition."}
+ag <- ggplot(d2, aes(task, agency, fill = r_errors)) +
+  geom_boxplot(width = .55, alpha = .5, position = position_dodge(.7), outlier.size = 1) +
+  stat_summary(fun = mean, geom = "point", shape = 23, size = 2.2, colour = "#191919", position = position_dodge(.7)) +
+  scale_fill_manual(values = pal_err, labels = c("No error", "Error"), name = "Robot") +
+  scale_y_continuous(breaks = 1:7) + labs(x = "Task", y = "Agency (1-7)", title = "Perceived agency")
+di <- ggplot(d2, aes(task, distance, fill = r_errors)) +
+  geom_boxplot(width = .55, alpha = .5, position = position_dodge(.7), outlier.size = 1) +
+  scale_fill_manual(values = pal_err, labels = c("No error", "Error"), name = "Robot") +
+  labs(x = "Task", y = "Distance (cm)", title = "Distance")
+grid.arrange(ag, di, ncol = 2)
+```
+
+```{r fig-exp-trust, fig.height = 3, fig.width = 4.6, out.width = "60%", fig.cap = "Experiment 2: previous robot experience against each participant's mean trust across the four interactions, with a linear fit."}
+ggplot(w, aes(p_experience, trust_mean)) +
+  geom_jitter(width = .12, height = 0, colour = pal3[1], size = 1.8) +
+  geom_smooth(method = "lm", se = TRUE, colour = "#191919", linewidth = .6) +
+  scale_x_continuous(breaks = 1:7) +
+  labs(x = "Previous experience with robots (1-7)", y = "Mean trust (1-7)")
+```
+
+**What the descriptives show.** Trust is lowest in the *competency/error* condition
+(Mdn = `r median(w$trust_competency_error)`). The other three conditions are similar
+(Mdn = `r median(w$trust_competency_no_error)` in each). This pattern already suggests an
+interaction (Figure 2). Interactions with the robot that made errors were shorter in both tasks.
+Interaction length is clearly right-skewed: a few very long sessions pull the means above the
+medians (Figure 3). Agency was rated higher for the robot that made errors. Participants stood a
+little further away in the social task. Participants with more robot experience trusted the
+robot *less* overall (Spearman $r_s = `r nolead(ct_exp$estimate)`$, `r fp(ct_exp$p.value)`;
+Figure 5). Because every participant took part in all four conditions, this between-person
+difference cancels out of the within-subject comparisons below. That is one advantage of the
+within-subjects design.
+
+## Experiment 1: distance, willingness to interact again, trust, liking and agency
+
+```{r desc1}
+desc1 <- d1 %>% group_by(r_model, r_errors) %>%
+  summarise(n = n(),
+            `Distance (cm)` = paste0(f2(mean(distance), 1), " (", f2(sd(distance), 1), ")"),
+            `Trust` = paste0(f2(mean(trust)), " (", f2(sd(trust)), ")"),
+            `Liking` = paste0(f2(mean(liking)), " (", f2(sd(liking)), ")"),
+            `Agency` = paste0(f2(mean(agency)), " (", f2(sd(agency)), ")"),
+            `Interact again (% yes)` = paste0(round(100 * mean(interact_again == "yes")), "%"),
+            .groups = "drop") %>%
+  mutate(r_errors = recode(r_errors, no_error = "no error"))
+kable(desc1, booktabs = TRUE, col.names = c("Appearance", "Errors", "n", "Distance (cm)", "Trust", "Liking", "Agency", "Again (% yes)"),
+      caption = "Experiment 1 descriptive statistics, M (SD), per appearance x error cell.")
+```
+
+```{r fig-dist1, fig.height = 3.2, fig.cap = "Experiment 1: distance kept from the robot by appearance and errors. Diamonds are cell means."}
+ggplot(d1, aes(r_model, distance, fill = r_errors)) +
+  geom_boxplot(width = .6, alpha = .5, position = position_dodge(.75), outlier.size = 1) +
+  stat_summary(fun = mean, geom = "point", shape = 23, size = 2.4, colour = "#191919", position = position_dodge(.75)) +
+  scale_fill_manual(values = pal_err, labels = c("No error", "Error"), name = "Robot") +
+  labs(x = "Robot appearance", y = "Distance (cm)")
+```
+
+```{r fig-again, fig.height = 3, fig.cap = "Experiment 1: answers to 'Would you be willing to interact with this robot again?' Counts by appearance (left) and the proportion answering yes in each cell (right)."}
+a1 <- d1 %>% count(r_model, interact_again) %>%
+  ggplot(aes(r_model, n, fill = interact_again)) +
+  geom_col(position = position_dodge(.8), width = .75) +
+  scale_fill_manual(values = c(yes = pal3[3], no = pal3[2]), name = "Interact again?") +
+  labs(x = "Robot appearance", y = "Count", title = "Counts")
+a2 <- d1 %>% group_by(r_model, r_errors) %>% summarise(p = mean(interact_again == "yes"), .groups = "drop") %>%
+  ggplot(aes(r_model, p, fill = r_errors)) +
+  geom_col(position = position_dodge(.8), width = .75) +
+  scale_fill_manual(values = pal_err, labels = c("No error", "Error"), name = "Robot") +
+  scale_y_continuous(labels = function(x) paste0(round(100 * x), "%"), limits = c(0, 1)) +
+  labs(x = "Robot appearance", y = "Answered yes", title = "Proportion yes")
+grid.arrange(a1, a2, ncol = 2)
+```
+
+```{r fig-exp-dist, fig.height = 3, fig.width = 4.6, out.width = "60%", fig.cap = "Experiment 1: previous robot experience against distance, coloured by appearance."}
+ct_d1 <- cor.test(d1$p_experience, d1$distance)
+ggplot(d1, aes(p_experience, distance, colour = r_model)) +
+  geom_jitter(width = .15, height = 0, size = 1.4, alpha = .8) +
+  scale_colour_manual(values = pal3, name = "Appearance") +
+  scale_x_continuous(breaks = 1:7) +
+  labs(x = "Previous experience with robots (1-7)", y = "Distance (cm)")
+```
+
+**What the descriptives show.** Distance differs strongly by appearance. Participants stood about
+100 cm from the mechanomorphic robot but about 60-80 cm from the humanoid and zoomorphic robots
+(Figure 6). Within each appearance the error effect is small and does not go in a consistent
+direction. Only half of the participants who met the mechanomorphic robot wanted to interact
+with it again, compared with roughly three quarters for the other two robots (Figure 7). The
+right panel shows that this comes almost entirely from the mechanomorphic robot *with errors*.
+Only 17% of those participants said yes, compared with 83% when the same robot made no errors.
+The
+scatterplot (Figure 8) shows that the appearance groups separate clearly on distance at every
+experience level. Experience is only weakly related to distance ($r = `r nolead(ct_d1$estimate)`$).
+
+# Inferential statistics
+
+## Choosing the tests: checking assumptions
+
+```{r normality}
+cells <- c("social_no_error", "social_error", "competency_no_error", "competency_error")
+sw <- expand.grid(variable = c("trust", "agency", "interaction_length", "distance"), cell = cells,
+                  stringsAsFactors = FALSE) %>%
+  rowwise() %>%
+  mutate(W = shapiro.test(w[[paste0(variable, "_", cell)]])$statistic,
+         p = shapiro.test(w[[paste0(variable, "_", cell)]])$p.value) %>% ungroup()
+sw_tab <- sw %>% group_by(variable) %>%
+  summarise(`Shapiro-Wilk W (range)` = paste0(f2(min(W), 3), "-", f2(max(W), 3)),
+            `smallest p` = ifelse(min(p) < .001, "< .001", nolead(min(p), 3)),
+            `cells with p < .05` = paste0(sum(p < .05), " / 4")) %>%
+  mutate(variable = recode(variable, interaction_length = "interaction length"))
+# Experiment 1: two-way ANOVA residuals for distance
+m_d1 <- aov(distance ~ r_model * r_errors, data = d1)
+sw_d1 <- shapiro.test(residuals(m_d1))
+bf <- d1 %>% group_by(r_model, r_errors) %>% mutate(dev = abs(distance - median(distance))) %>% ungroup()
+bf_test <- summary(aov(dev ~ r_model * r_errors, data = bf))[[1]]
+bf_F <- anova(lm(dev ~ interaction(r_model, r_errors), data = bf))
+```
+
+Experiment 2 is a within-subjects design: each participant gives four measurements, so the
+measurements are not independent. Tests must therefore compare conditions *within* participants
+(paired tests or repeated-measures models), not treat the 160 rows as 160 independent
+observations. Shapiro-Wilk tests per condition (Table 4) show that trust, agency and interaction
+length are **not normally distributed** in most or all cells. Trust and agency are also ordinal
+7-point ratings, so differences between scale points need not be equal. Interaction length is
+strongly right-skewed (Figure 3). For RQ1 and RQ2 we therefore use **non-parametric tests for
+dependent samples**:
+
+* the **Friedman test** as an omnibus test across the four conditions (effect size Kendall's $W$);
+* **Wilcoxon signed-rank tests** for planned paired comparisons (effect size $r = |z|/\sqrt{N}$;
+  .1 = small, .3 = medium, .5 = large).
+
+To test the error $\times$ task **interaction** non-parametrically in a $2 \times 2$
+within-subjects design, we compute for each participant the error effect (no error minus error)
+in each task. We then compare these two difference scores with a Wilcoxon signed-rank test. If
+the error effect does not depend on the task, these differences should be equal. As a robustness
+check we also report the parametric repeated-measures ANOVA.
+
+```{r sw-table}
+kable(sw_tab, booktabs = TRUE, col.names = c("Variable", "W (range over 4 cells)", "Smallest p", "Cells with p < .05"),
+      caption = "Experiment 2: Shapiro-Wilk normality tests per condition (n = 40 per cell).")
+```
+
+Experiment 1 is a between-subjects design with independent groups. Distance is continuous, and
+the residuals of the two-way model are consistent with normality
+(Shapiro-Wilk $W = `r f2(sw_d1$statistic, 3)`$, `r fp(sw_d1$p.value)`). A Brown-Forsythe test
+found no evidence of unequal variances across the six cells
+($F(`r bf_F$Df[1]`, `r bf_F$Df[2]`) = `r f2(bf_F[["F value"]][1])`$, `r fp(bf_F[["Pr(>F)"]][1])`).
+The design is balanced (30 per cell). A **$3 \times 2$ between-subjects ANOVA** is therefore
+appropriate for distance. Willingness to interact again is a categorical (yes/no) outcome. It is
+analysed with a **$\chi^2$ test of independence** for appearance, and with a **logistic
+regression** (likelihood-ratio test) for the appearance $\times$ errors interaction, followed by
+Fisher's exact tests within each appearance.
+
+## Counterbalancing check (Experiment 2)
+
+```{r order}
+pos_mat <- d2 %>% select(id, position, trust) %>% pivot_wider(names_from = position, values_from = trust) %>%
+  select(-id) %>% as.matrix()
+fr_pos <- friedman.test(pos_mat)
+pos_len <- d2 %>% select(id, position, interaction_length) %>% pivot_wider(names_from = position, values_from = interaction_length) %>%
+  select(-id) %>% as.matrix()
+fr_pos_len <- friedman.test(pos_len)
+```
+
+Before testing the hypotheses we checked for order effects. Trust did not differ by whether an
+interaction was the 1st, 2nd, 3rd or 4th
+($\chi^2(`r fr_pos$parameter`) = `r f2(fr_pos$statistic)`$, `r fp(fr_pos$p.value)`), and neither
+did interaction length ($\chi^2(`r fr_pos_len$parameter`) = `r f2(fr_pos_len$statistic)`$,
+`r fp(fr_pos_len$p.value)`). Counterbalancing worked: the condition effects below are not
+explained by fatigue or practice.
+
+## RQ1: Errors, task type and trust
+
+```{r rq1}
+tr <- w %>% select(trust_social_no_error, trust_social_error, trust_competency_no_error, trust_competency_error)
+fr1 <- friedman.test(as.matrix(tr)); W1 <- unname(fr1$statistic / (n2 * (4 - 1)))
+
+# H1a: main effect of errors (each participant's mean over both tasks)
+tr_noerr <- (w$trust_social_no_error + w$trust_competency_no_error) / 2
+tr_err   <- (w$trust_social_error + w$trust_competency_error) / 2
+h1a <- wsr(tr_noerr, tr_err)
+
+# H1b: interaction = is (no error - error) larger in competency than in social?
+eff_comp <- w$trust_competency_no_error - w$trust_competency_error
+eff_soc  <- w$trust_social_no_error - w$trust_social_error
+h1b <- wsr(eff_comp, eff_soc)
+
+# Simple effects of errors within each task (Holm-corrected, 2 tests)
+p_raw <- c(comp = wilcox.test(w$trust_competency_no_error, w$trust_competency_error, paired = TRUE, exact = FALSE)$p.value,
+           soc  = wilcox.test(w$trust_social_no_error, w$trust_social_error, paired = TRUE, exact = FALSE)$p.value)
+p_holm <- p.adjust(p_raw, "holm")
+s_comp <- wsr(w$trust_competency_no_error, w$trust_competency_error, p_holm["comp"])
+s_soc  <- wsr(w$trust_social_no_error, w$trust_social_error, p_holm["soc"])
+
+# Robustness: parametric 2x2 repeated-measures ANOVA
+rm1 <- summary(aov(trust ~ task * r_errors + Error(id / (task * r_errors)), data = d2))
+rm_row <- function(s, stratum, term) {
+  tab <- s[[stratum]][[1]]; i <- grep(term, rownames(tab), fixed = TRUE)[1]
+  ss <- tab[i, "Sum Sq"]; sse <- tab[nrow(tab), "Sum Sq"]
+  paste0("$F(", tab[i, "Df"], ", ", tab[nrow(tab), "Df"], ") = ", f2(tab[i, "F value"]), "$, ",
+         fp(tab[i, "Pr(>F)"]), ", $\\eta^2_p = ", nolead(ss / (ss + sse)), "$")
+}
+```
+
+A Friedman test showed that trust differed across the four conditions,
+$\chi^2(`r fr1$parameter`) = `r f2(fr1$statistic)`$, `r fp(fr1$p.value)`,
+Kendall's $W = `r nolead(W1)`$.
+
+**H1a (main effect of errors).** Averaged over both tasks, trust was lower after the interaction
+with the robot that made errors (Mdn = `r f2(median(tr_err))`) than with the error-free robot
+(Mdn = `r f2(median(tr_noerr))`). A Wilcoxon signed-rank test showed this difference was
+significant, `r h1a$apa`.
+
+**H1b (error $\times$ task interaction).** The drop in trust caused by errors was larger in the
+competency task (mean drop = `r f2(mean(eff_comp))` points) than in the social task (mean drop =
+`r f2(mean(eff_soc))` points). A Wilcoxon signed-rank test on the two difference scores showed
+the interaction was significant, `r h1b$apa`. Holm-corrected follow-up tests showed that errors
+significantly reduced trust in the **competency** task (`r s_comp$apa`). In the **social** task
+the error effect was not significant (`r s_soc$apa`).
+
+*Robustness check.* A parametric $2 \times 2$ repeated-measures ANOVA gave the same conclusions:
+a main effect of errors, `r rm_row(rm1, "Error: id:r_errors", "r_errors")`; a main effect of
+task, `r rm_row(rm1, "Error: id:task", "task")`; and an error $\times$ task interaction,
+`r rm_row(rm1, "Error: id:task:r_errors", "task:r_errors")`.
+
+**Interpretation.** Both H1a and H1b are supported. Errors reduce trust in a robot, but almost
+entirely when the error shows that the robot cannot do its job. In the competency task the error
+effect was large (about 1.4 scale points, a large effect). In the social task trust after an
+error was almost the same as without one. This fits the view that trust tracks *performance
+reliability* (Hancock et al., 2011; Lee & See, 2004). A slip during small talk is not treated as
+evidence that the robot is unreliable. The main effect of task is mostly a consequence of the
+interaction: the competency task has lower trust only because of the low competency/error cell.
+
+## RQ2: Errors, engagement and perceived agency
+
+```{r rq2}
+len_noerr <- (w$interaction_length_social_no_error + w$interaction_length_competency_no_error) / 2
+len_err   <- (w$interaction_length_social_error + w$interaction_length_competency_error) / 2
+ag_noerr  <- (w$agency_social_no_error + w$agency_competency_no_error) / 2
+ag_err    <- (w$agency_social_error + w$agency_competency_error) / 2
+
+# Two confirmatory tests in this family -> Holm correction
+p2 <- p.adjust(c(len = wilcox.test(len_noerr, len_err, paired = TRUE, exact = FALSE)$p.value,
+                 ag  = wilcox.test(ag_noerr, ag_err, paired = TRUE, exact = FALSE)$p.value), "holm")
+h2a <- wsr(len_noerr, len_err, p2["len"])
+h2b <- wsr(ag_noerr, ag_err, p2["ag"])
+
+fr_len <- friedman.test(as.matrix(w[, paste0("interaction_length_", cells)]))
+W_len <- unname(fr_len$statistic / (n2 * 3))
+fr_ag  <- friedman.test(as.matrix(w[, paste0("agency_", cells)]))
+W_ag <- unname(fr_ag$statistic / (n2 * 3))
+
+# Does the error effect on length depend on task? (exploratory)
+len_int <- wsr(w$interaction_length_competency_no_error - w$interaction_length_competency_error,
+               w$interaction_length_social_no_error - w$interaction_length_social_error)
+ag_int  <- wsr(w$agency_competency_error - w$agency_competency_no_error,
+               w$agency_social_error - w$agency_social_no_error)
+# Proportion of participants who interacted for less time with the faulty robot
+prop_shorter <- mean(len_err < len_noerr)
+```
+
+**H2a (interaction length).** Interaction length differed across the four conditions,
+Friedman $\chi^2(`r fr_len$parameter`) = `r f2(fr_len$statistic)`$, `r fp(fr_len$p.value)`,
+Kendall's $W = `r nolead(W_len)`$. Averaged over tasks, participants spent less time with the
+robot that made errors (Mdn = `r f2(median(len_err))` min) than with the error-free robot
+(Mdn = `r f2(median(len_noerr))` min). A Wilcoxon signed-rank test showed this difference was
+significant, `r h2a$apa` (Holm-corrected). This is a median reduction of about
+`r round(100 * (1 - median(len_err) / median(len_noerr)))`%. `r round(100 * prop_shorter)`% of participants
+interacted for less time with the robot that made errors. The size of this error effect did not
+depend on the task (exploratory interaction test: `r len_int$apa`).
+
+**H2b (perceived agency).** Agency ratings differed across conditions,
+Friedman $\chi^2(`r fr_ag$parameter`) = `r f2(fr_ag$statistic)`$, `r fp(fr_ag$p.value)`,
+Kendall's $W = `r nolead(W_ag)`$. The robot that made errors was rated as having **more** agency
+(Mdn = `r f2(median(ag_err))`) than the error-free robot (Mdn = `r f2(median(ag_noerr))`),
+`r h2b$apa` (Holm-corrected). This effect also did not depend on the task (`r ag_int$apa`).
+
+**Interpretation.** Both H2a and H2b are supported. Errors have an effect on *behaviour*, not
+only on ratings. People end interactions with a faulty robot sooner, in both the social and the
+competency task. So even in the social task, where trust was not affected (RQ1), people still
+interacted for less time with the robot that made errors. At the same time, the robot that makes
+errors is seen as *more* autonomous. A perfectly reliable robot comes across as a programmed
+machine, while unexpected behaviour suggests that it "acts on its own" (Salem et al., 2013).
+Designers therefore face a trade-off: errors may make a robot seem more lifelike, but at the cost
+of shorter engagement and, in task contexts, trust.
+
+## RQ3: Robot appearance, errors and proximity
+
+```{r rq3}
+a3 <- summary(m_d1)[[1]]
+rn <- trimws(rownames(a3))
+sse3 <- a3[["Sum Sq"]][rn == "Residuals"]; dfe3 <- a3[["Df"]][rn == "Residuals"]
+ftxt <- function(term) {
+  i <- which(rn == term)
+  paste0("$F(", a3[["Df"]][i], ", ", dfe3, ") = ", f2(a3[["F value"]][i]), "$, ", fp(a3[["Pr(>F)"]][i]),
+         ", $\\eta^2_p = ", nolead(a3[["Sum Sq"]][i] / (a3[["Sum Sq"]][i] + sse3)), "$")
+}
+tk <- TukeyHSD(m_d1, "r_model")$r_model
+tk_txt <- function(row) {
+  paste0("$M_{diff} = ", f2(tk[row, "diff"], 1), "$ cm, 95% CI [", f2(tk[row, "lwr"], 1), ", ",
+         f2(tk[row, "upr"], 1), "], $p_{adj}", ifelse(tk[row, "p adj"] < .001, " < .001", paste0(" = ", nolead(tk[row, "p adj"], 3))), "$")
+}
+# Simple effects of errors within each appearance (Welch t-tests, Holm-corrected) + Cohen's d
+se <- lapply(levels(d1$r_model), function(m) {
+  s <- d1[d1$r_model == m, ]
+  t <- t.test(distance ~ r_errors, data = s)
+  sp <- sqrt((var(s$distance[s$r_errors == "no_error"]) + var(s$distance[s$r_errors == "error"])) / 2)
+  dd <- (mean(s$distance[s$r_errors == "error"]) - mean(s$distance[s$r_errors == "no_error"])) / sp
+  list(model = m, t = unname(t$statistic) * -1, df = unname(t$parameter), p = t$p.value, d = unname(dd),
+       m_err = mean(s$distance[s$r_errors == "error"]), m_no = mean(s$distance[s$r_errors == "no_error"]))
+})
+p_se <- p.adjust(sapply(se, `[[`, "p"), "holm")
+se_txt <- function(k) {
+  x <- se[[k]]
+  paste0("$t(", f2(x$df, 1), ") = ", f2(x$t), "$, ", fp(p_se[k]), ", $d = ", f2(x$d), "$")
+}
+
+# H3c: chi-square on willingness to interact again by appearance
+tab3 <- table(d1$r_model, d1$interact_again)
+chi3 <- chisq.test(tab3)
+V3 <- sqrt(unname(chi3$statistic) / (sum(tab3) * (min(dim(tab3)) - 1)))
+pw3 <- pairwise.prop.test(tab3, p.adjust.method = "holm")$p.value
+pct <- round(100 * prop.table(tab3, 1)[, "yes"])
+
+# Appearance x errors on the binary outcome: logistic regression, likelihood-ratio tests
+d1$again_yes <- as.integer(d1$interact_again == "yes")
+glm_full <- glm(again_yes ~ r_model * r_errors, family = binomial, data = d1)
+glm_main <- glm(again_yes ~ r_model + r_errors, family = binomial, data = d1)
+lr_int <- anova(glm_main, glm_full, test = "Chisq")
+lr_txt <- paste0("$\\chi^2(", lr_int$Df[2], ") = ", f2(lr_int$Deviance[2]), "$, ", fp(lr_int[["Pr(>Chi)"]][2]))
+# Simple effects: errors within each appearance (Fisher's exact test, Holm-corrected) + odds ratio
+fe <- lapply(levels(d1$r_model), function(m) fisher.test(table(d1$r_errors[d1$r_model == m], d1$interact_again[d1$r_model == m])))
+p_fe <- p.adjust(sapply(fe, `[[`, "p.value"), "holm")
+pyes <- d1 %>% group_by(r_model, r_errors) %>% summarise(p = round(100 * mean(again_yes)), .groups = "drop")
+py <- function(m, e) pyes$p[pyes$r_model == m & pyes$r_errors == e]
+fe_txt <- function(k) paste0("OR = ", f2(fe[[k]]$estimate), ", ", fp(p_fe[k]))
+```
+
+**H3a and H3b (distance).** A $3 \times 2$ between-subjects ANOVA on distance showed a main
+effect of robot appearance, `r ftxt("r_model")`; a main effect of errors, `r ftxt("r_errors")`;
+and an appearance $\times$ errors interaction, `r ftxt("r_model:r_errors")`. Tukey HSD
+comparisons (averaged over error conditions) showed that participants stood further from the
+mechanomorphic robot than from the humanoid robot (`r tk_txt("mechanomorphic-humanoid")`) and
+from the zoomorphic robot (`r tk_txt("mechanomorphic-zoomorphic")`). Participants also stood
+further from the zoomorphic robot than from the humanoid robot (`r tk_txt("zoomorphic-humanoid")`).
+
+The interaction was examined with Holm-corrected Welch $t$-tests of the error effect within each
+appearance. For the **humanoid** robot, errors made participants stand somewhat further away
+(`r f2(se[[1]]$m_err, 1)` vs. `r f2(se[[1]]$m_no, 1)` cm), `r se_txt(1)`. For the
+**zoomorphic** robot, participants stood *closer* when it made errors
+(`r f2(se[[2]]$m_err, 1)` vs. `r f2(se[[2]]$m_no, 1)` cm), `r se_txt(2)`. For the
+**mechanomorphic** robot, errors made no difference
+(`r f2(se[[3]]$m_err, 1)` vs. `r f2(se[[3]]$m_no, 1)` cm), `r se_txt(3)`.
+
+**H3c (willingness to interact again).** Willingness to interact again depended on appearance,
+$\chi^2(`r chi3$parameter`, N = `r sum(tab3)`) = `r f2(chi3$statistic)`$, `r fp(chi3$p.value)`,
+Cramér's $V = `r nolead(V3)`$. `r pct["humanoid"]`% (humanoid) and `r pct["zoomorphic"]`%
+(zoomorphic) of participants said yes, compared with only `r pct["mechanomorphic"]`% for the
+mechanomorphic robot. Holm-corrected pairwise proportion tests:
+mechanomorphic vs. humanoid `r fp(pw3["mechanomorphic", "humanoid"])`, mechanomorphic vs.
+zoomorphic `r fp(pw3["mechanomorphic", "zoomorphic"])`, zoomorphic vs. humanoid
+`r fp(pw3["zoomorphic", "humanoid"])`.
+
+To test whether errors change this, we fitted a logistic regression predicting "yes" from
+appearance, errors and their interaction. Adding the interaction significantly improved the
+model (likelihood-ratio test, `r lr_txt`). Fisher's exact tests within each appearance
+(Holm-corrected; OR = odds of "yes" without vs. with errors) showed that errors strongly reduced
+willingness for the **mechanomorphic** robot (`r py("mechanomorphic", "no_error")`% vs.
+`r py("mechanomorphic", "error")`% yes, `r fe_txt(3)`). The effect was smaller and not
+significant for the **humanoid** robot (`r py("humanoid", "no_error")`% vs.
+`r py("humanoid", "error")`%, `r fe_txt(1)`) and the **zoomorphic** robot
+(`r py("zoomorphic", "no_error")`% vs. `r py("zoomorphic", "error")`%, `r fe_txt(2)`).
+
+**Interpretation.** H3a and H3c are supported. Appearance had a very large effect on distance.
+It accounted for most of the variance: people stood about 40 cm further from the machine-like
+robot than from the humanoid robot. H3c is supported with one qualification: the
+mechanomorphic robot is less wanted *only when it makes errors*. Without errors, it was as
+popular as the other robots. With errors, five out of six participants did not want to meet it
+again. A humanoid or animal-like robot seems to keep some goodwill from its social appearance
+when it fails, but a machine that fails has nothing to make up for it. H3b is only
+partly supported. The overall error effect on distance is statistically significant but small,
+and the interaction shows that its direction depends on appearance. A humanoid that makes errors
+is kept slightly further away (although this simple effect is not significant after correction).
+A zoomorphic robot that makes errors is approached *more closely*, perhaps because a "clumsy"
+animal-like robot seems harmless or endearing rather than dangerous. Overall, how a robot looks
+shapes physical comfort far more than whether it makes errors. Errors mainly affect evaluative
+judgements such as trust (RQ1) and engagement (RQ2).
+
+# Conclusion
+
+* **RQ1:** Robot errors reduce trust, **and the effect depends on the task**. In a competency
+  task an error costs a large amount of trust. In a social task it costs almost none. Trust in
+  robots is tied to whether an error is relevant to the robot's job.
+* **RQ2:** Errors **shorten interactions** in both kinds of task, and at the same time **increase
+  perceived agency**. So errors affect behaviour even when trust ratings stay stable (the social
+  task), and a faulty robot seems more autonomous, not less.
+* **RQ3:** **Appearance** is the main driver of proximity and willingness to re-engage. People
+  keep their distance from mechanomorphic robots. A mechanomorphic robot that makes errors is
+  rejected by most participants, while errors barely change willingness for the humanoid and
+  zoomorphic robots. The effect of errors on distance is small and depends on appearance
+  (further for humanoids, closer for zoomorphic robots).
+
+*Limitations.* The data are simulated, so these conclusions describe the datasets and not real
+human behaviour. Experiment 2 used only a humanoid robot, so the task $\times$ error interaction
+may not generalise to other appearances. Each construct was measured with a single item, which
+limits reliability. Interaction length may also partly reflect how long the task itself took.
+In Experiment 1 the error simple effects were only tested after a significant interaction and
+should be replicated before drawing strong conclusions.
+
+# References
+
+Hancock, P. A., Billings, D. R., Schaefer, K. E., Chen, J. Y. C., de Visser, E. J., &
+Parasuraman, R. (2011). A meta-analysis of factors affecting trust in human-robot interaction.
+*Human Factors, 53*(5), 517-527.
+
+Lee, J. D., & See, K. A. (2004). Trust in automation: Designing for appropriate reliance.
+*Human Factors, 46*(1), 50-80.
+
+Mirnig, N., Stollnberger, G., Miksch, M., Stadler, S., Giuliani, M., & Tscheligi, M. (2017).
+To err is robot: How humans assess and act toward an erroneous social robot.
+*Frontiers in Robotics and AI, 4*, 21.
+
+Mumm, J., & Mutlu, B. (2011). Human-robot proxemics: Physical and psychological distancing in
+human-robot interaction. In *Proceedings of the 6th ACM/IEEE International Conference on
+Human-Robot Interaction* (pp. 331-338).
+
+Salem, M., Eyssel, F., Rohlfing, K., Kopp, S., & Joublin, F. (2013). To err is human(-like):
+Effects of robot gesture on perceived anthropomorphism and likability.
+*International Journal of Social Robotics, 5*(3), 313-323.
+
+Salem, M., Lakatos, G., Amirabdollahian, F., & Dautenhahn, K. (2015). Would you trust a
+(faulty) robot? Effects of error, task type and personality on human-robot cooperation and trust.
+In *Proceedings of the 10th ACM/IEEE International Conference on Human-Robot Interaction*
+(pp. 141-148).
+
+Walters, M. L., Syrdal, D. S., Dautenhahn, K., te Boekhorst, R., & Koay, K. L. (2008). Avoiding
+the uncanny valley: Robot appearance, personality and consistency of behavior in an
+attention-seeking home scenario for a robot companion. *Autonomous Robots, 24*(2), 159-178.
+
+\newpage
+
+# Appendix: R code {-}
+
+```{r ref.label = knitr::all_labels(), echo = TRUE, eval = FALSE, size = "footnotesize"}
+```
