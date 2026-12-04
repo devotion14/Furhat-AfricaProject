@@ -114,6 +114,13 @@ class Appearance:
         return res
 
 
+def greeting_parts(d: dict) -> tuple[str, str]:
+    """('Hello to you in the blue hoodie.', 'You look calm and ready.') - English."""
+    expr = LINES.get(d.get("expression"), LINES["calm"])
+    what = " ".join(x for x in (d.get("colour"), d.get("clothing")) if x)
+    return (f"Hello to you in the {what}." if what else "Hello to you."), expr["en"]
+
+
 def greeting_line(d: dict, lang: str = "en") -> str:
     """'Hello to you in the blue hoodie. You look focused...' (English) or a short Kiswahili line."""
     expr = LINES.get(d.get("expression"), LINES["calm"])

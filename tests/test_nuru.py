@@ -297,3 +297,71 @@ def test_live_session_runs_without_operator(tmp_path, scenario, expect):
     says = " ".join(a[3] for a in robot.actions if a[1] == "say")
     assert expect in says
     assert any(a[1] == "led" for a in robot.actions)              # state feedback on the LED
+
+
+class _FakeEars:
+    """Listener stand-in: no audio, never 'scripted', so introductions run."""
+    scripted = False
+    someone_speaking = robot_speaking = False
+    last_speech_end = 0.0
+    new_voice_min_s = 2.0
+
+    def silence_s(self): return 10.0
+    def set_robot_speaking(self, on): pass
+    def stop(self): pass
+
+
+def _intro_session(tmp_path, replies):
+    from nuru.listener import Utterance
+    cfg = _cfg(); cfg.log_dir = tmp_path
+    cfg.live["interaction"] = "discussion"
+    D = cfg.live.setdefault("discussion", {})
+    D.update(camera_speaker=False, face_memory=False, intro_wait_s=2.0, greet_reply_wait_s=1.0)
+    robot = MockRobot(speed=0.01, quiet=True)
+    sess = LiveSession(cfg, robot, verbose=False, speed=0.05,
+                       sense=PeopleTracker(robot, poll_s=0.05, confirm_s=0.1, lost_after_s=0.5))
+    sess.setup_discussion(listener=_FakeEars())
+    said, queue_ = [], list(replies)
+    real_say = robot.say
+
+    def say(text, lang="en", blocking=True):
+        said.append(text)
+        if text.rstrip().endswith("?") and queue_:
+            reply, voice = queue_.pop(0)
+            if reply is not None:
+                now = time.time()
+                sess._utt_q.put(Utterance(now, now + 1.5, reply, "en", voice))
+        return real_say(text, lang, blocking)
+    robot.say = say
+    p = Percept(time.time(), [Person("user-1", (-0.4, 0, 1.1), 0, 0), Person("user-2", (0.4, 0, 1.1), 0, 0)])
+    return sess, p, said
+
+
+def test_introductions_learn_names_and_voices_but_never_log_names(tmp_path):
+    sess, p, said = _intro_session(tmp_path, [("My name is Amina.", "V1"), ("I'm Brian", "V2")])
+    sess._hellos(p, p.people, None)
+    assert sess.names == {"user-1": "Amina", "user-2": "Brian"}
+    assert sess.linker.voice_to_person == {"V1": "user-1", "V2": "user-2"}
+    assert any("Amina" in s for s in said) and any("Brian" in s for s in said)
+    logged = " ".join(f.read_text(encoding="utf-8") for f in Path(tmp_path).glob("*.csv"))
+    assert logged and "Amina" not in logged and "Brian" not in logged
+    # the name is used in invitations (and still not logged)
+    sess.act_invite(p, "user-2", sess.cfg.profile("c3"))
+    assert said[-1].startswith("Brian, ") or any(s.startswith("Brian, ") for s in said[-3:])
+    logged = " ".join(f.read_text(encoding="utf-8") for f in Path(tmp_path).glob("*.csv"))
+    assert "Brian" not in logged
+
+
+def test_no_reply_to_name_question_moves_on(tmp_path):
+    sess, p, said = _intro_session(tmp_path, [(None, None), ("Chidi", "V1")])
+    sess._hellos(p, p.people, None)
+    assert sess.names == {"user-2": "Chidi"}
+
+
+def test_greeting_waits_for_a_reply_and_answers(tmp_path):
+    from nuru.listener import Utterance
+    sess, p, said = _intro_session(tmp_path, [])
+    now = time.time()
+    sess._utt_q.put(Utterance(now, now + 1, "Nzuri, habari yako?", "sw", "V1"))
+    sess.greet_reply(p)
+    assert said and said[-1] in sess.L["lines"]["greet_reply_how"]["sw"]

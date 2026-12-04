@@ -464,3 +464,31 @@ def detect_ready(text: str | None) -> bool:
 
 def contribution_log(c: Contribution) -> str:
     return json.dumps({"kind": c.kind, "segments": c.segments, "source": c.source}, ensure_ascii=False)
+
+
+# =============================================================================
+# Introductions: "My name is Amina" -> "Amina" (kept in memory only, never logged)
+# =============================================================================
+NOT_NAMES = {"hi", "hello", "hey", "yes", "yeah", "ok", "okay", "um", "uh", "eh", "my", "name", "is", "i", "am",
+             "im", "the", "and", "a", "me", "it", "its", "this", "habari", "sasa", "nzuri", "poa", "salama",
+             "mimi", "ni", "jina", "langu", "naitwa", "fine", "good", "thanks", "thank", "you", "sorry", "what",
+             "hatujambo", "sijambo", "asante", "well", "so", "oh", "just", "called", "from", "here", "there",
+             "not", "sure", "ready", "happy", "doing", "going", "thinking", "glad", "excited", "nervous", "tired",
+             "student", "also", "really", "very", "great", "fine", "alright", "all", "right", "pleased"}
+
+
+def extract_name(text: str | None) -> str | None:
+    """A first name from an introduction, or None. Rules only (no cloud call):
+    'my name is X', "I'm X", 'call me X', 'jina langu ni X', 'naitwa X', 'mimi ni X',
+    or a short reply that is just the name."""
+    import re
+    if not text:
+        return None
+    t = re.sub(r"[^\w\s'-]", " ", text)
+    m = re.search(r"\b(?:my name is|my name's|name is|i am|i'm|im|call me|this is|it's|jina langu ni|"
+                  r"naitwa|mimi ni|ninaitwa)\s+([^\W\d_][\w'-]*)", t, re.I)
+    cands = [m.group(1)] if m else ([w for w in t.split() if len(w) >= 2] if len(t.split()) <= 3 else [])
+    for w in cands:
+        if w.lower() not in NOT_NAMES and not any(ch.isdigit() for ch in w) and len(w) <= 20:
+            return w[:1].upper() + w[1:]
+    return None

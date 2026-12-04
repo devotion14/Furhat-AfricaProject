@@ -366,3 +366,18 @@ def test_accented_english_is_retried_as_english(monkeypatch):
     monkeypatch.setattr(tr, "_request", fake)
     r = tr.transcribe(np.zeros(16000 * 3, np.float32))
     assert calls == [None, "en"] and r == {"text": "We can use solar panels.", "lang": "en"}
+
+
+def test_names_from_introductions():
+    from nuru.discussion import extract_name
+    assert extract_name("My name is Amina.") == "Amina"
+    assert extract_name("Hi, I'm brian") == "Brian"
+    assert extract_name("Jina langu ni Wanjiru") == "Wanjiru"
+    assert extract_name("Naitwa Otieno") == "Otieno"
+    assert extract_name("Chidi.") == "Chidi"
+    assert extract_name("Um, Kevin") == "Kevin"
+    assert extract_name("Yes") is None
+    assert extract_name("I think we should build a borehole near the school") is None
+    assert extract_name(None) is None
+    assert extract_name("I'm not sure") is None
+    assert extract_name("I'm fine, thank you") is None

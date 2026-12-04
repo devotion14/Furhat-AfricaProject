@@ -213,10 +213,13 @@ class LiveSession:
         line = (self.L.get("lines") or {}).get(key, {})
         self.led("speaking")
         for lang in langs:
-            if line.get(lang):
-                self._print("ACT", f"say ({lang}) {line[lang]}")
-                self.log.write("robot_say", value=line[lang], lang=lang)
-                self.robot.say(line[lang], lang=lang, blocking=True)
+            text = line.get(lang)
+            if isinstance(text, list):                 # several variants: pick one (less robotic)
+                text = self.rng.choice(text) if text else None
+            if text:
+                self._print("ACT", f"say ({lang}) {text}")
+                self.log.write("robot_say", value=text, lang=lang)
+                self.robot.say(text, lang=lang, blocking=True)
 
     def look(self, point, what=""):
         self.robot.attend_location(point)
@@ -260,7 +263,9 @@ class LiveSession:
             x = p.people[0]
             self.look(x.location, f"{x.id} (direct, one-to-one)")
             self.robot.gesture(CUSTOM_GESTURES["NuruWarmSmile"])
-            self.say_line("greet_solo")
+            self.say_line("greet_solo", ("sw",))
+            self.greet_reply(p)
+            self.say_line("greet_solo", ("en",))
         else:
             # Sweep: a short glance at each person, left to right, then the group.
             for x in p.people:
@@ -268,9 +273,53 @@ class LiveSession:
                 self._sleep(0.5)
             self.look(self.centre(p), "the group")
             self.robot.gesture(CUSTOM_GESTURES["NuruSoftNod"])
-            self.say_line("greet_group")
+            self.say_line("greet_group", ("sw",))
+            self.greet_reply(p)
+            self.say_line("greet_group", ("en",))
         self.mem.greeted.update(x.id for x in p.people)
         self._pause()
+
+    def greet_reply(self, p: Percept):
+        """After 'Habari zenu!': give people a moment to answer, and answer them back."""
+        if not self._can_listen():
+            return
+        u = self.wait_reply(p, float(self.D.get("greet_reply_wait_s", 4.0)))
+        if u is None or not u.text:
+            return
+        import re
+        lang = u.lang if u.lang in ("en", "sw") else "sw"
+        key = "greet_reply_how" if re.search(r"how are you|how about you|and you|habari yako|je,? wewe|na wewe",
+                                             u.text.lower()) else "greet_reply"
+        self.robot.gesture(CUSTOM_GESTURES["NuruWarmSmile"], blocking=False)
+        self.say_line(key, (lang,))
+        self._pause()
+
+    def _can_listen(self) -> bool:
+        lst = getattr(self, "listener", None)
+        return self.L.get("interaction") == "discussion" and lst is not None and not getattr(lst, "scripted", False)
+
+    def wait_reply(self, p: Percept, timeout_s: float):
+        """Wait for the next thing someone says (with text). Keeps waiting while someone
+        is still talking or their words are being transcribed. -> Utterance or None."""
+        self._reply_wait = []
+        t_start = time.time()
+        t_end = t_start + timeout_s * self.speed
+        try:
+            while not self.stop_event.is_set():
+                self._drain_utterances(p)
+                said = [u for u in self._reply_wait if u.text]
+                if said:
+                    return said[0]
+                now = time.time()
+                # still talking, or just finished and the words are being transcribed
+                busy = self.listener.someone_speaking or \
+                    (self.listener.last_speech_end > t_start and now - self.listener.last_speech_end < 3.0)
+                if (now > t_end and not busy) or now > t_end + 10:     # never hang here
+                    return None
+                self._sleep(0.1)
+            return None
+        finally:
+            self._reply_wait = None
 
     def act_welcome(self, p: Percept, pid: str, langs=("sw", "en"), key: str = "welcome"):
         x = p.get(pid)
@@ -316,10 +365,12 @@ class LiveSession:
         if nod:
             self.robot.gesture(nod, blocking=True)
         self.led("speaking")
-        for lang, text in pick_prompt(profile, self.rng):
-            self._print("ACT", f"say ({lang}) {text}")
-            self.log.write("robot_say", pid, text, lang=lang)
-            self.robot.say(text, lang=lang, blocking=True)
+        name = getattr(self, "names", {}).get(pid)
+        for i, (lang, text) in enumerate(pick_prompt(profile, self.rng)):
+            spoken = f"{name}, {text[:1].lower()}{text[1:]}" if name and i == 0 else text
+            self._print("ACT", f"say ({lang}) {text if spoken == text else '<name>, ' + text}")
+            self.log.write("robot_say", pid, text, lang=lang)        # the name is never logged
+            self.robot.say(spoken, lang=lang, blocking=True)
         self._sleep(float(profile.get("gaze_hold_s", 1.5)))
         if profile.get("gaze_during_wait") == "group":
             self.look(centre, "the group (takes pressure off)")
@@ -457,6 +508,11 @@ class LiveSession:
         from .voices import Embedder, SpeakerLinker, VoiceBank
         D = self.D = self.L.get("discussion", {})
         self.transcript = Transcript()
+        self.names: dict = {}                       # person id -> first name (memory only, never logged)
+        self.person_lang: dict = {}                 # person id -> language they last spoke
+        self._reply_wait = None                     # list collecting utterances while wait_reply() runs
+        self._intro_pid = None                      # person asked for their name right now
+        self._private = False                       # True during introductions: no utterance text in the log
         self.linker = SpeakerLinker()
         self.bank = None
         self._utt_q: queue.Queue = queue.Queue()
@@ -534,7 +590,6 @@ class LiveSession:
     def greet_individually(self, p: Percept):
         """After the group greeting: address each person once, tailored to what the
         camera saw (expression -> tone, clothing -> how they are addressed)."""
-        from .appearance import greeting_line
         A = self.L.get("appearance", {})
         box = getattr(self, "_appearance", {})
         th = box.get("thread")
@@ -548,8 +603,9 @@ class LiveSession:
             people = self.local_appearance(order)
             if not people:
                 why = box.get("error") or getattr(self, "_appearance_skip", "no camera analysis")
-                self._print("SENSE", f"no personal hello: {why}")
+                self._print("SENSE", f"no clothing/expression for the personal hello: {why}")
                 self.log.write("appearance_skipped", "", why)
+                self._hellos(p, order, None)              # still greet everyone and ask names
                 return
         self.log.write("appearance", value={x.id: d for x, d in zip(order, people)},
                        latency_s=box.get("latency_s"))
@@ -557,15 +613,69 @@ class LiveSession:
         for x, d in zip(order, people):
             self._seen[x.id] = f"{d['colour']} {d['clothing']}, looks {d['expression']}".strip()
             self._print("SENSE", f"{x.id}: {d['expression']}, {d['colour']} {d['clothing']}".rstrip())
-        if A.get("mention", "greeting") != "greeting":
+        self._hellos(p, order, people if A.get("mention", "greeting") == "greeting" else None)
+
+    def _hellos(self, p: Percept, order, people):
+        """One personal hello per person, left to right. With introductions on (default):
+        'Hello to you in the blue hoodie. What's your name?' -> 'Nice to meet you, Amina!
+        You look calm and ready.' The answer also teaches the robot that person's voice.
+        people = appearance per person (or None: no clothing/expression available)."""
+        from .appearance import greeting_parts
+        intro = bool(self.D.get("introductions", True)) and self._can_listen()
+        if not intro and not people:
             return
-        for x, d in zip(order, people):
+        lines = self.L.get("lines") or {}
+        pick = lambda key, lang="en": (lambda v: self.rng.choice(v) if isinstance(v, list) else v)(
+            (lines.get(key) or {}).get(lang, ""))
+        if intro:
+            self.look(self.centre(p), "the group")
+            self.say_line("intro_lead", ("en",))
+            self._pause()
+        for i, x in enumerate(order):
+            d = people[i] if people and i < len(people) else None
+            hello, how = greeting_parts(d) if d else (pick("hello_plain"), "")
             self.look(x.location, f"{x.id} (personal hello)")
-            self.robot.gesture(CUSTOM_GESTURES["NuruWarmSmile"] if d["expression"] != "serious"
+            self.robot.gesture(CUSTOM_GESTURES["NuruWarmSmile"] if not d or d["expression"] != "serious"
                                else resolve_gesture("NuruSoftNod"))
-            self.say_line_text(greeting_line(d))
+            if not intro:
+                self.say_line_text(f"{hello} {how}".strip())
+                self._pause()
+                continue
+            self.say_line_text(f"{hello} {pick('ask_name' if i == 0 else 'ask_name_next')}".strip())
+            name, lang = self.ask_name(p, x.id)
+            nice = pick("nice_to_meet_name", lang) if name else pick("nice_to_meet", lang)
+            spoken = nice.replace("{name}", name or "")
+            if how and lang == "en":
+                spoken += " " + how
+            self.led("speaking")
+            self._print("ACT", f"say ({lang}) {nice}" + (f" {how}" if how and lang == "en" else ""))
+            self.log.write("robot_say", x.id, nice, lang=lang)          # template only: no name in the log
+            self.robot.say(spoken, lang=lang, blocking=True)
             self._pause()
         self.look(self.centre(p), "the group")
+
+    def ask_name(self, p: Percept, pid: str):
+        """Listen for one person's introduction. -> (name or None, language of the reply)."""
+        from .discussion import extract_name
+        lst = self.listener
+        old_min = getattr(lst, "new_voice_min_s", None)
+        self._intro_pid, self._private = pid, True
+        if old_min is not None:
+            lst.new_voice_min_s = 0.8                   # a name is short: still learn this new voice
+        try:
+            u = self.wait_reply(p, float(self.D.get("intro_wait_s", 7.0)))
+        finally:
+            self._intro_pid, self._private = None, False
+            if old_min is not None:
+                lst.new_voice_min_s = old_min
+        name = extract_name(u.text) if u else None
+        if name:
+            self.names[pid] = name
+        lang = u.lang if u and u.lang in ("en", "sw") else "en"
+        self._print("SENSE", f"{pid} introduction: " + ("name heard (kept in memory only)" if name else
+                                                        "no name understood" if u else "no reply"))
+        self.log.write("introduction", pid, "name" if name else ("no_name" if u else "no_reply"))
+        return name, lang
 
     def local_appearance(self, order) -> list | None:
         """Expression + clothing colour from the laptop camera analysis (nuru/avsd.py),
@@ -603,6 +713,11 @@ class LiveSession:
             if self._pending_invite and self._scale(u.end - self._pending_invite[1]) <= \
                     float(self.D.get("response_window_s", 8.0)) + 15:
                 invited = self._pending_invite[0]
+            if self._intro_pid and u.person is None:
+                # the robot is looking at this person and asked their name: this is their voice
+                if u.voice:
+                    self.linker.voice_to_person[u.voice] = self._intro_pid
+                u.person, u.how = self._intro_pid, "introduced themselves"
             if u.person is None:
                 seen = None
                 if self.cam is not None and self.cam.available:
@@ -613,9 +728,13 @@ class LiveSession:
             joined = self.transcript.add(u)            # a short pause mid-sentence: same turn
             who = u.person or f"voice {u.voice or '?'}"
             said = (u.text if u.text else "(words not recognised)") + ("  [continues the turn]" if joined else "")
+            if self._private:
+                said = "(introduction - not shown or logged)"
             self._print("SENSE", f"heard {who} ({u.voice or '-'}, {u.how}) [{u.lang or '?'}] "
                                  f"{self._scale(u.duration):.1f} s: {said}")
-            self.log.write("utterance", u.person or "", u.text if self.D.get("log_text", True) else "",
+            if self._reply_wait is not None:
+                self._reply_wait.append(u)
+            self.log.write("utterance", u.person or "", u.text if self.D.get("log_text", True) and not self._private else "",
                            voice=u.voice, lang=u.lang, duration_s=round(self._scale(u.duration), 2), how=u.how)
             if u.person:
                 self.mem.heard_s[u.person] = self.mem.heard_s.get(u.person, 0.0) + self._scale(u.duration)
@@ -788,7 +907,7 @@ class LiveSession:
         m.heard_s[new] = m.heard_s.pop(old, 0.0) + m.heard_s.get(new, 0.0)
         m.greeted.add(new)
         m.invited = [new if x == old else x for x in m.invited]
-        for d in (self.person_lang, getattr(self, "_seen", {})):
+        for d in (self.person_lang, getattr(self, "_seen", {}), getattr(self, "names", {})):
             if old in d:
                 d[new] = d.pop(old)
         for v, who in list(self.linker.voice_to_person.items()):
