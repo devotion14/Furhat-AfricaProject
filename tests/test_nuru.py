@@ -283,7 +283,7 @@ def test_plan_failure_handling():
     assert plan_after_listen("error", "solo", 1, True).action == "repair_tech_move_on"
 
 
-@pytest.mark.parametrize("scenario,expect", [("solo", "Hello, I am Nuru"), ("group", "Hakuna shida.")])
+@pytest.mark.parametrize("scenario,expect", [("solo", "greet_solo"), ("group", "Hakuna shida.")])
 def test_live_session_runs_without_operator(tmp_path, scenario, expect):
     cfg = _cfg(); cfg.log_dir = tmp_path
     cfg.live["interaction"] = "questions"      # the Lab 1 flow; never touch real audio/camera feeds in tests
@@ -295,7 +295,10 @@ def test_live_session_runs_without_operator(tmp_path, scenario, expect):
     t.start(); t.join(20)
     assert not t.is_alive(), "live session did not finish"
     says = " ".join(a[3] for a in robot.actions if a[1] == "say")
-    assert expect in says
+    if expect == "greet_solo":                                     # one of the greeting variants
+        assert any(v in says for v in cfg.live["lines"]["greet_solo"]["en"])
+    else:
+        assert expect in says
     assert any(a[1] == "led" for a in robot.actions)              # state feedback on the LED
 
 
