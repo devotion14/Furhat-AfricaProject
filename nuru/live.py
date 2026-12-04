@@ -675,14 +675,16 @@ class LiveSession:
     def _names(self, p: Percept) -> dict:
         return {x.id: f"Person {i + 1}" for i, x in enumerate(p.people)}
 
-    def think(self, action: str, p: Percept, brain, allow_abort: bool = True):
+    def think(self, action: str, p: Percept, brain, allow_abort: bool = True,
+              reply_lang: str | None = None, extra: str | None = None):
         """Ask the model in the background. While waiting the robot shows it is
         thinking (LED + look away briefly + filler if slow). If someone starts
         talking meanwhile, the contribution is dropped: the robot never interrupts."""
         box = {}
         th = threading.Thread(target=lambda: box.setdefault("c", brain.compose(
             action, self.transcript, p.n, self._names(p), self._seen_text(p),
-            self.transcript.last_lang() if action == "respond" else self.group_lang())), daemon=True)
+            reply_lang or (self.transcript.last_lang() if action in ("respond", "answer") else self.group_lang()),
+            extra)), daemon=True)
         th.start()
         self.led("thinking")
         self._thinking = True
@@ -842,6 +844,15 @@ class LiveSession:
         if intent == "end":
             return True
         L = self.INTENT_LINES
+        if intent in ("explain_question", "suggest"):
+            q = brain.current_question()
+            c = self.think("explain" if intent == "explain_question" else "suggest", p, brain,
+                           allow_abort=False, reply_lang=lang, extra=q)
+            if c is None or c.source == "fallback":            # no model: at least say the question again
+                c = Contribution("answer", [s for s in [(lang, L["repeat_question"][lang]), ("en", q or "")] if s[1]],
+                                 "rule")
+            self.speak(c, p, target=who)
+            return False
         if intent == "repeat_last" and getattr(self, "_last_said", None):
             prefix = [] if getattr(self, "_last_kind", "") == "answer" else [(lang, L["repeat_last"][lang])]
             segs = prefix + self._last_said
@@ -856,6 +867,13 @@ class LiveSession:
             else:
                 q, key = brain.current_question(), "repeat_question"
             segs = [(lang, L[key][lang]), ("en", q or "")]
+            if q and intent in ("repeat_question", "previous_question"):
+                # say it in other words: people who did not get it the first time rarely get it from
+                # exactly the same sentence
+                c = self.think("rephrase", p, brain, allow_abort=False, reply_lang=lang, extra=q)
+                if c is not None and c.source != "fallback":
+                    lead = [(lang, L["previous_question"][lang])] if intent == "previous_question" else []
+                    segs = lead + list(c.segments)
         self.speak(Contribution("answer", [s for s in segs if s[1]], "rule"), p, target=who)
         return False
 
@@ -1058,7 +1076,8 @@ class LiveSession:
                 last_invite = last_robot = time.time()
                 continue
             self._decided(Decision(d.action, mode=cur_mode, reason=d.reason))
-            c = self.think(d.action, p, brain, allow_abort=d.action != "close")
+            action = "answer" if d.action == "respond" and "question" in d.reason else d.action
+            c = self.think(action, p, brain, allow_abort=d.action != "close")
             if c is None:
                 continue
             if c.source == "fallback":

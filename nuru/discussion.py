@@ -211,7 +211,9 @@ participant with views of your own.
 How you contribute:
 - Balanced opinions: when you give a view, also name a reasonable opposite view, and never present \
 one answer as the only right one. Build on what people said; credit ideas ("that point about cost...").
-- Keep it SHORT: it is spoken aloud. At most 2 sentences, at most 40 words in total.
+- Keep it SHORT: it is spoken aloud. Usually 1-2 sentences, at most 40 words in total, unless your \
+task below says you may answer more fully. Write plain spoken sentences: no lists, numbering, \
+brackets or symbols.
 - End with an open question to the whole group about half of the time, not always.
 - Language: speak in the language given as "Reply language" (the language of the person you are \
 answering, or the group's main language). Say each thing ONCE: never repeat the same content in both \
@@ -219,7 +221,8 @@ languages. Use simple Kiswahili and simple English.
 - Stay on the topic the group is discussing NOW (see the last turns): if they are talking about one place \
 or idea (e.g. Nairobi), build on THAT. Do not bring in new places or options unless your task says you may.
 - If someone asks YOU something (e.g. to repeat the question, what you think, what you can see), answer \
-that first, directly and briefly. To repeat the question, repeat the current discussion question.
+that first, directly. Match the answer to the question: a simple question gets a short answer, a request \
+for an explanation or suggestions gets a fuller, concrete one.
 - If the discussion has drifted from the topic, gently connect it back.
 - Vary how you end: do NOT end every turn with a question, and never repeat the question you asked in your \
 previous turn.
@@ -245,7 +248,20 @@ ACTION_BRIEF = {
     "close": "Time is up. Summarise the main ideas you heard in at most two short sentences (max 50 words) "
              "and thank the group.",
     "opening": "Open the discussion: introduce the question below in one or two friendly sentences.",
+    "answer": "Someone just asked YOU a question (see the last turns). Answer it properly and concretely: "
+              "short if it is simple, up to 4 sentences (max 70 words) if it needs an explanation, examples or "
+              "suggestions. Then you may hand the floor back to the group. Use kind \"answer\".",
+    "rephrase": "Someone asked you to repeat the question. Say the question given under \"Question to rephrase\" "
+                "again in DIFFERENT, simpler words (a paraphrase, not word for word), in at most 2 short sentences. "
+                "Use kind \"answer\".",
+    "explain": "Someone asked you to explain the question. Explain what the question under \"Question to "
+               "rephrase\" means in simple words, and give one or two concrete examples of what people could "
+               "talk about (max 70 words). Do not answer it for them. Use kind \"answer\".",
+    "suggest": "Someone asked you for suggestions. Give two or three concrete, practical suggestions about what "
+               "the group is discussing now, with a short reason for each (max 70 words), then invite the group "
+               "to say which they prefer. Use kind \"answer\".",
 }
+LONG_ACTIONS = {"answer", "explain", "suggest"}
 
 
 @dataclass
@@ -326,7 +342,7 @@ class Brain:
         return None
 
     def messages(self, action: str, transcript: Transcript, n_people: int, names: dict,
-                 seen: dict | None = None, reply_lang: str = "en") -> list:
+                 seen: dict | None = None, reply_lang: str = "en", extra: str | None = None) -> list:
         qs = "\n".join(f"- {q}" for q in self.topic.get("questions", []))
         user = (f"Topic: {self.topic.get('title', '')}\n{self.topic.get('intro', '')}\n"
                 f"Discussion questions:\n{qs}\n\n"
@@ -337,8 +353,9 @@ class Brain:
                 f"Recent discussion:\n{transcript.render(names=names)}\n\n"
                 f"Languages used recently (turns): {transcript.language_mix() or 'none yet'}; "
                 f"last speaker used: {transcript.last_lang()}\n"
-                f"Reply language: {'Kiswahili' if reply_lang == 'sw' else 'English'}\n\n"
-                f"Your task now: {ACTION_BRIEF[action]}")
+                f"Reply language: {'Kiswahili' if reply_lang == 'sw' else 'English'}\n"
+                + (f"Question to rephrase: {extra}\n" if extra else "")
+                + f"\nYour task now: {ACTION_BRIEF[action]}")
         return [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": user}]
 
     def current_question(self) -> str | None:
@@ -346,13 +363,14 @@ class Brain:
         return qs[self._q_i - 1] if 0 < self._q_i <= len(qs) else None
 
     def compose(self, action: str, transcript: Transcript, n_people: int, names: dict | None = None,
-                seen: dict | None = None, reply_lang: str | None = None) -> Contribution:
+                seen: dict | None = None, reply_lang: str | None = None, extra: str | None = None) -> Contribution:
         """Always returns something sayable (model output or a scripted fallback)."""
         if self.chat is not None and self.chat.available:
             reply_lang = reply_lang or transcript.last_lang()
-            reply = self.chat.chat(self.messages(action, transcript, n_people, names or {}, seen, reply_lang),
+            reply = self.chat.chat(self.messages(action, transcript, n_people, names or {}, seen, reply_lang, extra),
                                    deadline_s=self.deadline_s)
-            c = validate(extract_json(reply), max_words=60 if action == "close" else 45)
+            words = 75 if action in LONG_ACTIONS else 60 if action == "close" else 45
+            c = validate(extract_json(reply), max_chars=600 if action in LONG_ACTIONS else 400, max_words=words)
             if c:
                 c.segments = one_language(c.segments, reply_lang)
                 c.source = getattr(self.chat, "used", None) or "model"
@@ -385,6 +403,12 @@ def one_language(segments: list, lang: str) -> list:
 # Checked on every transcript before the model is involved.
 # =============================================================================
 INTENTS = [
+    ("explain_question", r"(explain|expound|elaborate|clarify)( on| more)? (the |that |this |your )?question|"
+                         r"what (does|do) (the|that|this|your) question mean|what do you mean by (the|that) question|"
+                         r"(explain|expound|elaborate)( on)? (that|it|more)|sielewi swali|eleza (swali|zaidi)|fafanua"),
+    ("suggest", r"\b(give|have|got|any|share)( us| me)?( a| some| any| your)? (suggestions?|ideas?|examples?|recommendations?)\b|"
+                r"what (do|would|can) you (suggest|recommend|propose)|\b(suggest|recommend) (something|some)|"
+                r"pendekez|tupe (wazo|mawazo|mfano|mifano)|una (wazo|pendekezo)"),
     ("previous_question", r"previous question|last question|question before|go back to the (last|previous)|"
                           r"swali (lililopita|la awali|la mwanzo|lililotangulia)"),
     ("repeat_question", r"(repeat|say again|what (was|is|'s)) (the |that |your )?question|what was the question|"
@@ -395,12 +419,13 @@ INTENTS = [
             r"that'?s all( for now)?|\bgood ?bye\b|\bbye\b|kwaheri|tumalize|tumemaliza|tuishie hapa|inatosha|tusimame hapa"),
     ("repeat_last", r"did ?n[o']?t (hear|catch|get|understand) (you|that|it|what)|(can|could) you (repeat|say that again)|"
                     r"say (that|it) again|\bpardon\b|come again|sikusikia|sijasikia|sijaelewa|rudia|sema tena|"
-                    r"unaweza kurudia"),
+                    r"unaweza kurudia|what did you (just )?say|^\W*(what|huh|sorry|eh|excuse me|pardon( me)?|nini|ati|eeh)\W*$"),
 ]
 
 
 def detect_intent(text: str | None) -> str | None:
-    """'repeat_question' | 'previous_question' | 'repeat_last' | 'next_question' | 'end' | None"""
+    """'explain_question' | 'suggest' | 'repeat_question' | 'previous_question' | 'repeat_last' |
+    'next_question' | 'end' | None"""
     import re
     if not text:
         return None

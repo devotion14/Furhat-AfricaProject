@@ -292,3 +292,34 @@ def test_gaze_seats_from_camera_calibration():
     s = seats_from_camera(users, {"A": 0.16, "B": 0.442, "C": 0.789})
     assert s["A"] == (-0.45, 0.06, 0.98) and s["B"] == (-0.08, 0.05, 1.0)
     assert 0.3 < s["C"][0] < 0.45 and 0.98 <= s["C"][2] <= 1.0
+
+
+def test_new_requests_are_understood():
+    from nuru.discussion import detect_intent
+    assert detect_intent("What?") == "repeat_last"
+    assert detect_intent("Sorry?") == "repeat_last"
+    assert detect_intent("Can you explain the question?") == "explain_question"
+    assert detect_intent("Can you expound on that?") == "explain_question"
+    assert detect_intent("Give us some suggestions") == "suggest"
+    assert detect_intent("What would you suggest?") == "suggest"
+    assert detect_intent("Tupe mawazo") == "suggest"
+    assert detect_intent("Can you repeat the question?") == "repeat_question"
+    # ordinary discussion is not a request
+    for t in ["What about solar?", "I think what matters is water", "We have an idea about solar"]:
+        assert detect_intent(t) is None
+
+
+def test_answers_to_direct_questions_may_be_longer():
+    from nuru.discussion import Brain, Transcript
+    import json
+    import random
+
+    class Chat:
+        available = True
+        used = "test"
+
+        def chat(self, msgs, deadline_s=None):
+            return json.dumps({"kind": "answer", "segments": [{"lang": "en", "text": " ".join(["word"] * 60) + "."}]})
+    b = Brain(Chat(), {"title": "T", "questions": ["Q1?"]}, {}, random.Random(0), 5.0)
+    assert len(b.compose("answer", Transcript(), 2).text.split()) == 60
+    assert len(b.compose("respond", Transcript(), 2).text.split()) <= 45
