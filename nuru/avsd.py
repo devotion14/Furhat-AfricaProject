@@ -17,7 +17,7 @@ Usage (run from the project folder):
     python -m nuru.avsd calibrate               everyone sits down, 5 s
     python -m nuru.avsd test                    live window + prints who speaks
     options: --seats A B C  --camera 0  --mic 3  --flip  --threshold 12  --motion 0.004
-             --furhat 192.168.1.110   use the camera inside Furhat instead of a webcam
+             --furhat 192.168.1.114   use the camera inside Furhat instead of a webcam
              --furhat-mic             also use Furhat's microphone (Audio Feed); the robot's
                                       own speech is ignored automatically
     python -m nuru.avsd probe-audio --furhat IP    check the audio feed format/channels
