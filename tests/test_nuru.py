@@ -369,3 +369,9 @@ def test_greeting_waits_for_a_reply_and_answers(tmp_path):
     sess._utt_q.put(Utterance(now, now + 1, "Nzuri, habari yako?", "sw", "V1"))
     sess.greet_reply(p)
     assert said and said[-1] in sess.L["lines"]["greet_reply_how"]["sw"]
+
+
+def test_first_greeting_is_english(tmp_path):
+    sess, p, said = _intro_session(tmp_path, [])
+    sess.act_greet(p, "group")
+    assert said[0] in sess.L["lines"]["greet_group_hello"]["en"]

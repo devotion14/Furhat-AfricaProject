@@ -263,7 +263,7 @@ class LiveSession:
             x = p.people[0]
             self.look(x.location, f"{x.id} (direct, one-to-one)")
             self.robot.gesture(CUSTOM_GESTURES["NuruWarmSmile"])
-            self.say_line("greet_solo", ("sw",))
+            self.say_line("greet_solo_hello", (self._greet_lang(),))
             self.greet_reply(p)
             self.say_line("greet_solo", ("en",))
         else:
@@ -273,21 +273,26 @@ class LiveSession:
                 self._sleep(0.5)
             self.look(self.centre(p), "the group")
             self.robot.gesture(CUSTOM_GESTURES["NuruSoftNod"])
-            self.say_line("greet_group", ("sw",))
+            self.say_line("greet_group_hello", (self._greet_lang(),))
             self.greet_reply(p)
             self.say_line("greet_group", ("en",))
         self.mem.greeted.update(x.id for x in p.people)
         self._pause()
 
+    def _greet_lang(self) -> str:
+        """Language of the very first greeting (live.json discussion.greet_lang, default English)."""
+        return str(self.L.get("discussion", {}).get("greet_lang", "en"))
+
     def greet_reply(self, p: Percept):
-        """After 'Habari zenu!': give people a moment to answer, and answer them back."""
+        """After 'Hello everyone!': give people a moment to answer, and answer them back
+        in the language they replied in."""
         if not self._can_listen():
             return
         u = self.wait_reply(p, float(self.D.get("greet_reply_wait_s", 4.0)))
         if u is None or not u.text:
             return
         import re
-        lang = u.lang if u.lang in ("en", "sw") else "sw"
+        lang = u.lang if u.lang in ("en", "sw") else self._greet_lang()
         key = "greet_reply_how" if re.search(r"how are you|how about you|and you|habari yako|je,? wewe|na wewe",
                                              u.text.lower()) else "greet_reply"
         self.robot.gesture(CUSTOM_GESTURES["NuruWarmSmile"], blocking=False)

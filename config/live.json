@@ -50,6 +50,7 @@
     "_camera_comment": "camera_speaker: use mouth movement (nuru/avsd.py, needs mediapipe and a seat calibration: python -m nuru.avsd calibrate --furhat IP --seats A B) to link voices to faces. Set camera_flip to true if the robot attributes speech to the wrong person.",
     "camera_flip": false,
     "_intro_comment": "introductions: after the greeting the robot asks each person's name (learns their voice; uses the name in invitations; names are never logged). greet_reply_wait_s: how long it waits for a reply to 'Habari zenu!'. just_spoke_s: nobody who spoke this recently is invited. end_gap_s: pause that ends a piece of speech.",
+    "greet_lang": "en",
     "introductions": true,
     "greet_reply_wait_s": 4.0,
     "intro_wait_s": 7.0,
@@ -152,13 +153,20 @@
       "sw": "Karibu!",
       "en": "Come closer, I would like to talk with you."
     },
+    "_hello_comment": "The very first greeting, in the language set by discussion.greet_lang (default en). The robot then waits for a reply.",
+    "greet_group_hello": {
+      "en": ["Hello everyone! How are you today?", "Hi everyone, good to see you! How are you?", "Hello, hello! How is everyone doing?"],
+      "sw": ["Habari zenu! Karibuni.", "Hamjambo! Karibuni sana.", "Habari za leo? Karibuni."]
+    },
+    "greet_solo_hello": {
+      "en": ["Hello! How are you today?", "Hi there, good to see you! How are you?"],
+      "sw": ["Habari!", "Habari yako?", "Hujambo!"]
+    },
     "greet_solo": {
-      "sw": ["Habari!", "Habari yako?", "Hujambo!", "Mambo!"],
       "en": ["Hello, I am Nuru. Let's have a short chat. There are no wrong answers.",
              "I'm Nuru, nice to see you. Let's talk for a little while. There are no wrong answers."]
     },
     "greet_group": {
-      "sw": ["Habari zenu! Karibuni.", "Hamjambo! Karibuni sana.", "Habari za leo? Karibuni.", "Mambo vipi! Karibuni."],
       "en": ["Hello everyone, I am Nuru. Let's discuss a question together. There are no wrong answers, and you can always pass.",
              "I'm Nuru, and I'm happy you're here. Today we'll talk about a question together. There are no wrong answers, and you can always pass.",
              "My name is Nuru. Let's have a good discussion together. Every idea counts, and you can always pass."]

@@ -77,7 +77,8 @@ The robot runs a whole small-group discussion by itself, in English and Kiswahil
 
 1. **Notices people approaching** (Furhat face tracker, plus the laptop's own face detection for anyone
    Furhat does not list: Furhat lists at most 2 people). It beckons from a distance and greets the group
-   with a varied greeting ("Habari zenu!", "Hamjambo!"…), **waits for a reply and answers it** ("Nzuri sana!").
+   with a varied English greeting ("Hello everyone! How are you today?"), **waits for a reply and answers it**
+   in the language of the reply ("Great to hear!" / "Nzuri sana!"). Set `discussion.greet_lang` to `sw` for Kiswahili.
 2. **Introductions**: it greets each person by expression and clothing and **asks their name** ("Hello to
    you in the blue hoodie. What's your name?" -> "Nice to meet you, Amina!"). The answer teaches it that
    person's **voice**, and it uses the **name in invitations** ("Amina, what do you think?"). **Names are
@@ -147,7 +148,7 @@ python -m nuru live --group G01 --questionnaire    # breaks wait for the questio
 
 | Step | What the robot does | Length |
 |---|---|---|
-| Arrival | Notices people, greets the group ("Habari zenu! Karibuni…") and answers their reply, then greets each person by clothing and expression and asks their name | ~45 s |
+| Arrival | Notices people, greets the group in English ("Hello everyone! How are you today?") and answers their reply, then greets each person by clothing and expression and asks their name | ~45 s |
 | **Session 1: C1, topic T1** | Discussion. Invites the **next person in turn** with **plain English cues** (looks at them for 3 s, "What do you think?") | 5 min |
 | Break | "Let's take a short break…" | 15 s, or until the questionnaire is done |
 | **Session 2: C2, topic T2** | "Welcome back! Let's start the next topic." Invites the **quietest person** with the **same plain cues** | 5 min |
