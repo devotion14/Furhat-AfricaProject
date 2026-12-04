@@ -343,6 +343,7 @@ def test_introductions_learn_names_and_voices_but_never_log_names(tmp_path):
     assert sess.names == {"user-1": "Amina", "user-2": "Brian"}
     assert sess.linker.voice_to_person == {"V1": "user-1", "V2": "user-2"}
     assert any("Amina" in s for s in said) and any("Brian" in s for s in said)
+    assert not sess.transcript.items and not sess.mem.heard_s     # not discussion content / speaking time
     logged = " ".join(f.read_text(encoding="utf-8") for f in Path(tmp_path).glob("*.csv"))
     assert logged and "Amina" not in logged and "Brian" not in logged
     # the name is used in invitations (and still not logged)

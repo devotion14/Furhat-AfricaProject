@@ -725,16 +725,26 @@ class LiveSession:
                 away = {pid for pid, t in getattr(self, "_left_at", {}).items()
                         if self._scale(time.time() - t) < float(self.D.get("returning_s", 30.0))}
                 u.person, u.how = self.linker.link(u.voice, present, invited, seen=seen, away=away)
-            joined = self.transcript.add(u)            # a short pause mid-sentence: same turn
             who = u.person or f"voice {u.voice or '?'}"
-            said = (u.text if u.text else "(words not recognised)") + ("  [continues the turn]" if joined else "")
             if self._private:
-                said = "(introduction - not shown or logged)"
+                # an introduction: it only teaches the voice and the name. Not in the transcript the
+                # model sees, not counted as discussion speaking time, text never logged.
+                self._print("SENSE", f"heard {who} ({u.voice or '-'}, {u.how}) [{u.lang or '?'}] "
+                                     f"{self._scale(u.duration):.1f} s: (introduction - not shown or logged)")
+                self.log.write("utterance", u.person or "", "", voice=u.voice, lang=u.lang,
+                               duration_s=round(self._scale(u.duration), 2), how=u.how, introduction=True)
+                if u.person and u.text and u.lang in ("en", "sw"):
+                    self.person_lang[u.person] = u.lang
+                if self._reply_wait is not None:
+                    self._reply_wait.append(u)
+                continue
+            joined = self.transcript.add(u)            # a short pause mid-sentence: same turn
+            said = (u.text if u.text else "(words not recognised)") + ("  [continues the turn]" if joined else "")
             self._print("SENSE", f"heard {who} ({u.voice or '-'}, {u.how}) [{u.lang or '?'}] "
                                  f"{self._scale(u.duration):.1f} s: {said}")
             if self._reply_wait is not None:
                 self._reply_wait.append(u)
-            self.log.write("utterance", u.person or "", u.text if self.D.get("log_text", True) and not self._private else "",
+            self.log.write("utterance", u.person or "", u.text if self.D.get("log_text", True) else "",
                            voice=u.voice, lang=u.lang, duration_s=round(self._scale(u.duration), 2), how=u.how)
             if u.person:
                 self.mem.heard_s[u.person] = self.mem.heard_s.get(u.person, 0.0) + self._scale(u.duration)
