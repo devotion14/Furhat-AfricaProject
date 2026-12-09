@@ -1,7 +1,7 @@
 {
   "_comment": "Nuru main configuration. Edit seats after calibration (python -m nuru calibrate).",
   "robot": {
-    "host": "192.168.1.114",
+    "host": "192.168.1.110",
     "port": 54321,
     "timeout_s": 20
   },
