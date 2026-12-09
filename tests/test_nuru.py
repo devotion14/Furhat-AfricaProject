@@ -449,3 +449,11 @@ def test_vad_recovers_when_room_noise_rises_for_good():
     for _ in range(334):                      # a fan switches on: +20 dB for good
         v.process(chunk(-32))
     assert not v.speaking[0], "detector stuck on 'speaking' after a lasting noise rise"
+
+
+def test_speakable_makes_text_safe_for_the_robot():
+    from nuru.robot import speakable
+    assert speakable("A mix of 60% stone & 40% Leca") == "A mix of 60 percent stone and 40 percent Leca"
+    assert speakable("Hii ni 50%", "sw") == "Hii ni 50 asilimia"
+    assert speakable("a/b #1 *great* [x]") == "a b 1 great x"
+    assert speakable("Hello, how are you? It's fine - really.") == "Hello, how are you? It's fine - really."

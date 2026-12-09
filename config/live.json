@@ -48,6 +48,8 @@
     "neural_voiceprints": true,
     "camera_speaker": true,
     "_camera_comment": "camera_speaker: use mouth movement (nuru/avsd.py, needs mediapipe and a seat calibration: python -m nuru.avsd calibrate --furhat IP --seats A B) to link voices to faces. Set camera_flip to true if the robot attributes speech to the wrong person.",
+    "_camera_face_comment": "camera_min_face_h: faces smaller than this fraction of the image height are people in the background and are ignored (participants at 1 m measure 0.17-0.22, a person at the back 0.075).",
+    "camera_min_face_h": 0.11,
     "camera_flip": false,
     "_intro_comment": "introductions: after the greeting the robot asks each person's name (learns their voice; uses the name in invitations; names are never logged). greet_reply_wait_s: how long it waits for a reply to 'Habari zenu!'. just_spoke_s: nobody who spoke this recently is invited. end_gap_s: pause that ends a piece of speech.",
     "greet_lang": "en",

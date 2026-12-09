@@ -27,6 +27,21 @@ def fmt_point(p) -> str:
     return ",".join(f"{c:.3f}" for c in p)
 
 
+_WORDS = {"en": {"%": " percent ", "&": " and ", "+": " plus ", "=": " equals ", "@": " at "},
+          "sw": {"%": " asilimia ", "&": " na ", "+": " jumlisha ", "=": " sawa na ", "@": " at "}}
+
+
+def speakable(text: str, lang: str = "en") -> str:
+    """Text the robot's speech engine accepts. Measured on the robot: a '%' in the text makes
+    /say fail with HTTP 500, so the robot silently skipped a whole answer. Symbols become words
+    and characters with no spoken form are dropped."""
+    import re
+    for ch, word in _WORDS.get(lang, _WORDS["en"]).items():
+        text = text.replace(ch, word)
+    text = re.sub(r"[#$*_~\\|^`{}\[\]<>/]", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
 class FurhatRobot:
     def __init__(self, host: str, port: int = 54321, timeout_s: float = 20.0,
                  voices: dict | None = None):
@@ -97,6 +112,9 @@ class FurhatRobot:
         voice = self.voices.get(lang)
         if voice:
             self.set_voice(voice)
+        text = speakable(text, lang)
+        if not text:
+            return True
         return self._ok(self._call("POST", "/say", params={"text": text, "blocking": str(blocking).lower()},
                                    timeout=self.timeout + len(text) / 5))
 

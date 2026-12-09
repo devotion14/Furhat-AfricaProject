@@ -609,6 +609,7 @@ class AVSDRunner:
         self._obs_lock = threading.Lock()
         self._frame_i = 0
         self.seat_seen_t: dict[str, float] = {}    # last time a face was seen in each seat
+        self.min_face_h = 0.0          # faces shorter than this (fraction of image height) are ignored
         self.face_frames = collections.deque(maxlen=60)   # (time, [face x 0..1]) of recent frames
         self._stop = threading.Event()
         self._thread = None
@@ -674,6 +675,8 @@ class AVSDRunner:
                     continue
                 self.warning = None                 # frames are flowing again
                 found = detect(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+                if self.min_face_h > 0:      # ignore small, far-away faces (people in the background)
+                    found = [f for f in found if abs(f[CHIN].y - f[FOREHEAD].y) >= self.min_face_h]
                 self._update_presence(len(found))
                 faces = [face_features(f) for f in found]
                 self.face_frames.append((time.time(), [x for x, _o in faces]))

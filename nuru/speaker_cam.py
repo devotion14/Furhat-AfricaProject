@@ -43,6 +43,7 @@ class CameraSpeakerHint:
         self._lock = threading.Lock()
         self.det = AVSDRunner(seats=self.seats, camera=0, furhat_ip=cfg.host, furhat_audio=True,
                               threshold_db=float(D.get("camera_threshold_db", 9.0)), on_change=self._on)
+        self.det.min_face_h = float(D.get("camera_min_face_h", 0.11))   # ignore small background faces
         self.det.start()
 
     @property

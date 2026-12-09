@@ -263,7 +263,11 @@ def test_camera_adds_the_person_furhat_does_not_list():
     users = [{"id": "user-1", "location": {"x": -0.08, "y": 0.05, "z": 1.0}},
              {"id": "user-2", "location": {"x": -0.45, "y": 0.06, "z": 0.98}}]
     tr.camera_faces = lambda: [0.16, 0.44, 0.66]
-    for _ in range(5):
+    for _ in range(5):                                  # 1.5 s: a camera-only face is not trusted yet
+        tr.update(users)
+        t[0] += 0.3
+    assert tr.snapshot().n == 2
+    for _ in range(8):                                  # stays for 3+ s: now it counts
         tr.update(users)
         t[0] += 0.3
     p = tr.snapshot()

@@ -93,6 +93,7 @@ class PeopleTracker:
         self.hfov_deg = 72.0          # Furhat camera field of view (measured 3 Dec)
         self.camera_flip = False
         self._cam_n = 0
+        self.cam_confirm_s = max(confirm_s, 3.0)   # camera-only faces flicker: they must stay 3 s to count
 
     # -- raw input -----------------------------------------------------------
     def update(self, users: list[dict] | None):
@@ -119,7 +120,8 @@ class PeopleTracker:
                     self._seen[pid] = Person(pid, point, now, now)
             self._add_camera_people(now)
             for pid, p in list(self._seen.items()):
-                if pid not in self._confirmed and now - p.first_seen >= self.confirm_s \
+                need = self.cam_confirm_s if pid.startswith("cam-") else self.confirm_s
+                if pid not in self._confirmed and now - p.first_seen >= need \
                         and now - p.last_seen < self.poll_s * 3:
                     self._confirmed.add(pid)
                     self._arrived.append(pid)
