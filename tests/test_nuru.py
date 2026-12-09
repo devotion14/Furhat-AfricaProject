@@ -375,3 +375,36 @@ def test_first_greeting_is_english(tmp_path):
     sess, p, said = _intro_session(tmp_path, [])
     sess.act_greet(p, "group")
     assert said[0] in sess.L["lines"]["greet_group_hello"]["en"]
+
+
+# --- VAD: quiet speakers must not be cut off (hearing fix, 2026-12) -------------------
+def test_vad_keeps_quiet_speaker_through_long_sentence():
+    import numpy as np
+    from nuru.vad import MultiChannelVAD
+    rng = np.random.default_rng(0)
+    v = MultiChannelVAD(["mic"], threshold_db=10.0, hangover_s=0.7)
+    noise = lambda: (rng.standard_normal(480) * 10 ** (-52 / 20)).reshape(-1, 1)
+    speech = lambda: (rng.standard_normal(480) * 10 ** (-38 / 20)).reshape(-1, 1)   # 14 dB over noise
+    for _ in range(100):
+        v.process(noise())
+    states = []
+    for _ in range(334):                       # 10 s of continuous quiet speech
+        v.process(speech())
+        states.append(bool(v.speaking[0]))
+    assert all(states[10:]), "quiet speaker was cut off while still talking"
+    for _ in range(60):
+        v.process(noise())
+    assert not v.speaking[0]
+
+
+def test_vad_ignores_single_noise_spike():
+    import numpy as np
+    from nuru.vad import MultiChannelVAD
+    rng = np.random.default_rng(1)
+    v = MultiChannelVAD(["mic"], threshold_db=10.0)
+    for _ in range(100):
+        v.process((rng.standard_normal(480) * 10 ** (-52 / 20)).reshape(-1, 1))
+    v.process((rng.standard_normal(480) * 10 ** (-30 / 20)).reshape(-1, 1))   # one 30 ms click
+    for _ in range(5):
+        v.process((rng.standard_normal(480) * 10 ** (-52 / 20)).reshape(-1, 1))
+    assert not v.speaking[0]

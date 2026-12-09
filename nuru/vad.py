@@ -31,7 +31,7 @@ log = logging.getLogger("nuru.vad")
 class MultiChannelVAD:
     def __init__(self, seats: list[str], frame_s: float = 0.03, threshold_db: float = 12.0,
                  crosstalk_db: float = 6.0, min_speech_s: float = 0.25, hangover_s: float = 0.8,
-                 floor_rise_db_per_s: float = 0.5, on_start=None, on_stop=None):
+                 floor_rise_db_per_s: float = 0.5, smooth_s: float = 0.09, on_start=None, on_stop=None):
         self.seats = seats
         self.frame_s = frame_s
         self.threshold_db = threshold_db
@@ -39,6 +39,10 @@ class MultiChannelVAD:
         self.min_frames = max(1, round(min_speech_s / frame_s))
         self.hang_frames = max(1, round(hangover_s / frame_s))
         self.floor_rise = floor_rise_db_per_s * frame_s
+        # Level smoothing: single noisy frames (clicks, fan spikes) must not look like speech
+        # and must not drag the floor down. A short moving average of the dB level is enough.
+        self.smooth_n = max(1, round(smooth_s / frame_s))
+        self._hist: list[np.ndarray] = []
         self.on_start = on_start or (lambda seat: None)
         self.on_stop = on_stop or (lambda seat: None)
         n = len(seats)
@@ -56,12 +60,18 @@ class MultiChannelVAD:
 
     def process(self, frame: np.ndarray) -> list[str]:
         """Feed one frame; returns list of seats currently speaking."""
-        db = self.frame_db(frame)
+        raw = self.frame_db(frame)
+        self._hist.append(raw)
+        del self._hist[:-self.smooth_n]
+        db = np.mean(self._hist, axis=0)
         self.level_db = db
-        # noise floor: drop instantly to quieter levels, rise slowly
+        # Noise floor: follows quieter levels down, creeps up slowly - but ONLY while the
+        # channel is silent. During speech it is frozen; otherwise a quiet speaker's own
+        # voice drags the floor up until they fall below the threshold mid-sentence.
         first = np.isnan(self.floor)
         self.floor[first] = db[first]
-        self.floor = np.where(db < self.floor, db, self.floor + self.floor_rise)
+        hold = self.speaking | (self.run > 0)
+        self.floor = np.where(db < self.floor, db, np.where(hold, self.floor, self.floor + self.floor_rise))
 
         margin = db - self.floor
         active = margin > self.threshold_db
