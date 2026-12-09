@@ -435,3 +435,16 @@ def test_robot_never_starts_a_sentence_over_a_person():
     ls.listener.someone_speaking = True
     threading.Timer(0.2, lambda: setattr(ls.listener, "someone_speaking", False)).start()
     assert LiveSession._floor_clear(ls) is True             # they finish within the wait -> speak after
+
+
+def test_vad_recovers_when_room_noise_rises_for_good():
+    import numpy as np
+    from nuru.vad import MultiChannelVAD
+    rng = np.random.default_rng(3)
+    v = MultiChannelVAD(["mic"], threshold_db=10.0, hangover_s=0.7, max_speech_s=5.0)
+    chunk = lambda db: (rng.standard_normal(480) * 10 ** (db / 20)).reshape(-1, 1)
+    for _ in range(100):
+        v.process(chunk(-52))
+    for _ in range(334):                      # a fan switches on: +20 dB for good
+        v.process(chunk(-32))
+    assert not v.speaking[0], "detector stuck on 'speaking' after a lasting noise rise"

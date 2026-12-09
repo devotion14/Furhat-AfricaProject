@@ -31,7 +31,8 @@ log = logging.getLogger("nuru.vad")
 class MultiChannelVAD:
     def __init__(self, seats: list[str], frame_s: float = 0.03, threshold_db: float = 12.0,
                  crosstalk_db: float = 6.0, min_speech_s: float = 0.25, hangover_s: float = 0.8,
-                 floor_rise_db_per_s: float = 0.5, smooth_s: float = 0.09, on_start=None, on_stop=None):
+                 floor_rise_db_per_s: float = 0.5, smooth_s: float = 0.09, max_speech_s: float = 30.0,
+                 on_start=None, on_stop=None):
         self.seats = seats
         self.frame_s = frame_s
         self.threshold_db = threshold_db
@@ -43,6 +44,11 @@ class MultiChannelVAD:
         # and must not drag the floor down. A short moving average of the dB level is enough.
         self.smooth_n = max(1, round(smooth_s / frame_s))
         self._hist: list[np.ndarray] = []
+        # Safety: the floor is frozen while speaking, so a lasting rise in room noise (fan, music)
+        # would look like endless speech. After max_speech_s of unbroken 'speech' the level is
+        # taken to be the new noise floor.
+        self.max_frames = max(1, round(max_speech_s / frame_s))
+        self.long_run = np.zeros(len(seats), dtype=int)
         self.on_start = on_start or (lambda seat: None)
         self.on_stop = on_stop or (lambda seat: None)
         n = len(seats)
@@ -73,8 +79,13 @@ class MultiChannelVAD:
         hold = self.speaking | (self.run > 0)
         self.floor = np.where(db < self.floor, db, np.where(hold, self.floor, self.floor + self.floor_rise))
 
+        stuck = self.long_run >= self.max_frames
+        if stuck.any():
+            self.floor[stuck] = db[stuck]
+            self.long_run[stuck] = 0
         margin = db - self.floor
         active = margin > self.threshold_db
+        self.long_run = np.where(active, self.long_run + 1, 0)
         if active.any():
             best = margin[active].max()
             active &= margin >= best - self.crosstalk_db

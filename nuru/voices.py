@@ -68,13 +68,64 @@ def mfcc_embedding(audio: np.ndarray, sr: int = SR, n_mfcc: int = 20) -> np.ndar
     return v / (np.linalg.norm(v) + 1e-9)
 
 
+WESPEAKER = ("wespeaker_r34.onnx",
+             "https://huggingface.co/Wespeaker/wespeaker-voxceleb-resnet34-LM/resolve/main/voxceleb_resnet34_LM.onnx")
+
+
+def _kaldi_mel_fb(n_mels=80, n_fft=512, sr=SR, fmin=20.0, fmax=8000.0):
+    mel = lambda f: 1127.0 * np.log(1.0 + f / 700.0)
+    pts = np.linspace(mel(fmin), mel(fmax), n_mels + 2)
+    freqs = np.arange(n_fft // 2 + 1) * sr / n_fft
+    m = mel(freqs)
+    fb = np.zeros((n_mels, len(freqs)))
+    for i in range(n_mels):
+        lo, mid, hi = pts[i], pts[i + 1], pts[i + 2]
+        fb[i] = np.maximum(0.0, np.minimum((m - lo) / (mid - lo), (hi - m) / (hi - mid)))
+    return fb
+
+
+_KFB = _kaldi_mel_fb()
+
+
+def kaldi_fbank(audio: np.ndarray, sr: int = SR) -> np.ndarray | None:
+    """80-dim log-mel filterbank (Kaldi style: 25 ms / 10 ms, Povey window, pre-emphasis, per-
+    utterance mean normalisation) - the input the WeSpeaker model was trained on."""
+    x = np.asarray(audio, np.float64).reshape(-1) * 32768.0
+    if len(x) < 400 + 160 * 20:
+        return None
+    n = 1 + (len(x) - 400) // 160
+    idx = np.arange(400)[None, :] + 160 * np.arange(n)[:, None]
+    f = x[idx]
+    f = f - f.mean(axis=1, keepdims=True)
+    f = np.concatenate([f[:, :1] * (1 - 0.97), f[:, 1:] - 0.97 * f[:, :-1]], axis=1)
+    f = f * (0.5 - 0.5 * np.cos(2 * np.pi * np.arange(400) / 399)) ** 0.85
+    spec = np.abs(np.fft.rfft(f, 512, axis=1)) ** 2
+    fb = np.log(np.maximum(spec @ _KFB.T, np.finfo(float).eps))
+    return (fb - fb.mean(axis=0)).astype(np.float32)
+
+
 class Embedder:
-    """Resemblyzer if installed, otherwise MFCC statistics."""
+    """Neural voiceprints: WeSpeaker ResNet34 (ONNX, ~26 MB, downloaded once to config/), else
+    Resemblyzer if installed, else MFCC statistics (weak: merges similar voices)."""
 
     def __init__(self, prefer_neural: bool = True):
         self.kind = "mfcc"
         self._enc = None
+        self._onnx = None
         if prefer_neural:
+            try:
+                import onnxruntime as ort
+                from .config import CONFIG_DIR
+                path = CONFIG_DIR / WESPEAKER[0]
+                if not path.exists():
+                    import urllib.request
+                    log.info("Downloading %s (one time)...", WESPEAKER[0])
+                    urllib.request.urlretrieve(WESPEAKER[1], path)
+                self._onnx = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+                self.kind = "wespeaker"
+                return
+            except Exception as e:
+                log.info("WeSpeaker not available (%s) - trying Resemblyzer", e)
             try:
                 from resemblyzer import VoiceEncoder
                 self._enc = VoiceEncoder(verbose=False)
@@ -85,9 +136,15 @@ class Embedder:
     @property
     def threshold(self) -> float:
         """Cosine similarity above which two voiceprints count as the same person."""
-        return 0.75 if self.kind == "resemblyzer" else 0.93
+        return {"wespeaker": 0.55, "resemblyzer": 0.75}.get(self.kind, 0.93)
 
     def __call__(self, audio: np.ndarray, sr: int = SR) -> np.ndarray | None:
+        if self._onnx is not None:
+            feats = kaldi_fbank(audio, sr)
+            if feats is None:
+                return None
+            e = self._onnx.run(None, {"feats": feats[None]})[0][0]
+            return e / (np.linalg.norm(e) + 1e-9)
         if self._enc is not None:
             if len(audio) < sr * 0.5:
                 return None
