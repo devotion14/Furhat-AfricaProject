@@ -106,7 +106,9 @@ class Appearance:
             self.last_error = "no camera frame"
             return None
         url = "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()
-        msgs = [{"role": "user", "content": [{"type": "text", "text": PROMPT},
+        focus = (f" Describe exactly the {n_people} person(s) closest to the camera (largest in the image); "
+                 "ignore anyone further back or in the background.") if n_people else ""
+        msgs = [{"role": "user", "content": [{"type": "text", "text": PROMPT + focus},
                                              {"type": "image_url", "image_url": {"url": url}}]}]
         res = clean(extract_json(self.client.chat(msgs, temperature=0.1)), n_people)
         if res is None:

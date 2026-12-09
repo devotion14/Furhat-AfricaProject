@@ -370,15 +370,12 @@
     "wait_s": 6.0
   },
   "vision": {
-    "_comment": "Vision model for appearance (clothing type). MiniMax-M3.1-Flash needs its thinking on: reasoning_effort low (~1.5 s, tested 27 Nov). thinking.type=disabled is rejected for this model.",
-    "provider": "minimax",
-    "base_url": "https://api.minimax.io/v1",
-    "model": "MiniMax-M3.1-Flash",
+    "_comment": "Vision model for appearance (expression, clothing colour and type). Groq qwen/qwen3.8-27b reads the camera snapshot (tested 9 Dec 2026: 2 people + 1 in the background -> 2 correct descriptions, ~1-5 s) and uses the same Groq key as speech-to-text. The earlier MiniMax setup needs its own key that this laptop does not have (provider 'minimax', reasoning_effort 'low').",
+    "provider": "groq",
+    "base_url": "https://api.groq.com/openai/v1",
+    "model": "qwen/qwen3.8-27b",
     "timeout_s": 10.0,
-    "json_mode": false,
-    "extra": {
-      "reasoning_effort": "low"
-    }
+    "json_mode": false
   },
   "led_discussion": {
     "_comment": "Discussion mode LED (RGB 0-255). Changes automatically with the state.",
