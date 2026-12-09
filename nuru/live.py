@@ -270,14 +270,60 @@ class LiveSession:
         self.led("listening")
         self.posture.set_state("listening")
         self._print("SENSE", f"listening{' to ' + who if who else ''} (max {self.L.get('listen_timeout_s', 20)} s)")
-        r = self.robot.listen_timed(self.L.get("listen_language", "en-US"), float(self.L.get("listen_timeout_s", 20)),
-                                    keep_text=self.dialogue.enabled)
+        r = None
+        if self.L.get("listen_engine", "own") == "own" and getattr(self, "listener", None) is None:
+            r = self._own_listen(float(self.L.get("listen_timeout_s", 20)))
+        if r is None:                                   # own pipeline unavailable -> Furhat's built-in ASR
+            r = self.robot.listen_timed(self.L.get("listen_language", "en-US"), float(self.L.get("listen_timeout_s", 20)),
+                                        keep_text=self.dialogue.enabled)
         self.led("idle")
         self.posture.set_state("idle")
         words = f' "{r["text"]}"' if r.get("text") else ""
         self._print("SENSE", f"heard: {r['status']} ({r['duration_s']:.1f} s){words}")
         self.log.write("listen", who, r["status"], duration_s=round(r["duration_s"], 2), mode=mode)
         return r
+
+    def _own_listen(self, timeout_s: float):
+        """Listen with our pipeline instead of Furhat's one-shot ASR: robot microphone feed ->
+        noise-floor VAD (nuru/vad.py) -> audio gain -> Groq Whisper. Furhat's ASR gave up with
+        'silence' on quiet speech that Whisper could read (measured on the robot, 2026-12-09).
+        -> {"status", "duration_s", "n_words", "text"} or None when unavailable."""
+        if getattr(self, "_own", None) is None:
+            self._own = False
+            try:
+                from .listener import Listener
+                from .llm import Transcriber
+                stt = Transcriber(self.L)
+                if stt.available and type(self.robot).__name__ != "MockRobot":
+                    self._own_q = queue.Queue()
+                    D = self.L.get("discussion", {})
+                    lst = Listener(self._own_q.put, stt, None, None,
+                                   threshold_db=float(D.get("vad_threshold_db", 10.0)),
+                                   end_gap_s=float(D.get("end_gap_s", 1.0)))
+                    lst.start_furhat(self.cfg.host, int(D.get("mic_channel", 0)), int(D.get("robot_channel", 1)))
+                    self._own = lst
+                    self._print("INFO", "listening: own pipeline (VAD + Whisper) on the robot microphone")
+            except Exception as e:
+                self._print("INFO", f"own listening unavailable ({e}); using Furhat's built-in ASR")
+        lst = self._own
+        if not lst:
+            return None
+        while not self._own_q.empty():                  # drop anything heard before this question
+            self._own_q.get_nowait()
+        t0 = time.time()
+        while not self.stop_event.is_set():
+            try:
+                u = self._own_q.get(timeout=0.1)
+            except queue.Empty:
+                if time.time() - t0 > timeout_s and not lst.someone_speaking:
+                    break
+                if time.time() - t0 > timeout_s + 10:
+                    break
+                continue
+            if u.text:
+                return {"status": "speech", "duration_s": time.time() - t0, "n_words": len(u.text.split()),
+                        "text": u.text}
+        return {"status": "silence", "duration_s": time.time() - t0, "n_words": 0}
 
     # -- act: one action per decision ----------------------------------------
     def act_idle(self):
@@ -1524,6 +1570,8 @@ class LiveSession:
             self.sense.stop()
             if getattr(self, "listener", None) is not None:
                 self.listener.stop()
+            if getattr(self, "_own", None):
+                self._own.stop()
             if getattr(self, "cam", None) is not None:
                 self.cam.stop()
             self.posture.stop()
