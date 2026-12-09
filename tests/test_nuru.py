@@ -421,3 +421,17 @@ def test_normalize_boosts_quiet_speech_but_not_silence():
     assert np.abs(normalize(loud)).max() <= 1.0              # never clips
     silence = np.zeros(16000, np.float32)
     assert np.abs(normalize(silence)).max() == 0.0           # silence stays silence
+
+
+def test_robot_never_starts_a_sentence_over_a_person():
+    import threading, time
+    from types import SimpleNamespace
+    from nuru.live import LiveSession
+    ls = SimpleNamespace(D={"yield_wait_s": 0.6}, speed=1.0, stop_event=threading.Event(),
+                         listener=SimpleNamespace(someone_speaking=True), _sleep=lambda s: time.sleep(s))
+    assert LiveSession._floor_clear(ls) is False            # still talking after the wait -> yield
+    ls.listener.someone_speaking = False
+    assert LiveSession._floor_clear(ls) is True             # floor free -> speak
+    ls.listener.someone_speaking = True
+    threading.Timer(0.2, lambda: setattr(ls.listener, "someone_speaking", False)).start()
+    assert LiveSession._floor_clear(ls) is True             # they finish within the wait -> speak after

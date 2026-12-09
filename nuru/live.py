@@ -1016,6 +1016,21 @@ class LiveSession:
         mix = self.transcript.language_mix()
         return max(mix, key=mix.get) if mix else "en"
 
+    def _floor_clear(self) -> bool:
+        """True when nobody is talking. If someone is, wait for them to finish (up to
+        discussion.yield_wait_s, default 4 s); False if they are still talking after that."""
+        lst = getattr(self, "listener", None)
+        if lst is None or not lst.someone_speaking:
+            return True
+        t_end = time.time() + float(self.D.get("yield_wait_s", 4.0)) * self.speed
+        while time.time() < t_end and not self.stop_event.is_set():
+            self._sleep(0.1)
+            if not lst.someone_speaking:
+                self._sleep(0.3)                    # let them finish the thought, then re-check
+                if not lst.someone_speaking:
+                    return True
+        return not lst.someone_speaking
+
     def speak(self, c, p: Percept, to_group: bool = True, target: str | None = None):
         from .discussion import RobotTurn, contribution_log
         x = p.get(target) if target else None
@@ -1025,12 +1040,23 @@ class LiveSession:
             self.look(self.centre(p), "the group")
         if c.kind in ("opinion", "bridge"):
             self.robot.gesture(resolve_gesture("NuruSoftNod"), blocking=False)
-        self.led("speaking")
         self._print("ACT", f"[{c.kind} via {c.source}]")
+        said = []
         for lang, text in c.segments:
+            # The floor was free when this was decided, but the model took seconds: someone may
+            # have started talking since. Never start (or continue) a sentence over a person.
+            if not self._floor_clear():
+                self._print("PLAN", "someone is talking -> the robot stops here and keeps listening")
+                self.log.write("decision", "", "yield", reason="speech before robot sentence")
+                break
+            self.led("speaking")
             self._print("ACT", f"say ({lang}) {text}")
             self.robot.say(text, lang=lang, blocking=True)
+            said.append((lang, text))
         self.led("idle")
+        if not said:
+            return
+        c.segments = said
         self.log.write("robot_contribution", "", contribution_log(c))
         self.transcript.add(RobotTurn(c.text, c.kind))
         self._last_said = list(c.segments)
