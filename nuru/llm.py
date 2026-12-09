@@ -199,7 +199,24 @@ HALLUCINATIONS = {"thank you", "thank you.", "thanks for watching", "thanks for 
                   "subtitles by the amara.org community", "a classroom discussion in english and kiswahili."}
 
 
-def to_wav(audio: np.ndarray, sr: int = 16000) -> bytes:
+def normalize(audio: np.ndarray, target_db: float = -6.0, max_gain_db: float = 30.0) -> np.ndarray:
+    """Bring quiet speech up before transcription (the robot's mic is low-gain: close speech
+    peaks near -35 dBFS). Removes DC, then boosts so the loud part reaches target_db. Only ever
+    boosts, capped at max_gain_db so a silent clip is not turned into loud noise."""
+    a = audio.reshape(-1).astype(np.float32)
+    if a.size == 0:
+        return a
+    a = a - a.mean()
+    peak = float(np.percentile(np.abs(a), 99.5))
+    if peak < 1e-5:
+        return a
+    gain_db = min(max_gain_db, max(0.0, target_db - 20 * np.log10(peak)))
+    return np.clip(a * (10 ** (gain_db / 20)), -1, 1)
+
+
+def to_wav(audio: np.ndarray, sr: int = 16000, normalise: bool = True) -> bytes:
+    if normalise:
+        audio = normalize(audio)
     pcm = (np.clip(audio.reshape(-1), -1, 1) * 32767).astype("<i2")
     buf = io.BytesIO()
     with wave.open(buf, "wb") as w:

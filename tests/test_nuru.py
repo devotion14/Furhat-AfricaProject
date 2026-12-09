@@ -408,3 +408,16 @@ def test_vad_ignores_single_noise_spike():
     for _ in range(5):
         v.process((rng.standard_normal(480) * 10 ** (-52 / 20)).reshape(-1, 1))
     assert not v.speaking[0]
+
+
+def test_normalize_boosts_quiet_speech_but_not_silence():
+    import numpy as np
+    from nuru.llm import normalize
+    rng = np.random.default_rng(2)
+    quiet = (rng.standard_normal(16000) * 10 ** (-45 / 20)).astype(np.float32)
+    out = normalize(quiet)
+    assert 20 * np.log10(np.abs(out).max()) > -8            # brought up to a usable level
+    loud = (rng.standard_normal(16000) * 0.2).astype(np.float32)
+    assert np.abs(normalize(loud)).max() <= 1.0              # never clips
+    silence = np.zeros(16000, np.float32)
+    assert np.abs(normalize(silence)).max() == 0.0           # silence stays silence
