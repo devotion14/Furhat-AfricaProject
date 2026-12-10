@@ -41,7 +41,7 @@ pip install -r requirements.txt
 pip install mediapipe opencv-python pyzmq
 
 # 2. On the robot: start the "Remote API" skill (Furhat web UI -> Skills -> Remote API -> Start)
-#    The robot's IP is in config/nuru.json (currently 192.168.1.110)
+#    The robot's IP is in config/nuru.json (currently 192.168.1.159)
 
 # 3. Test every capability Nuru uses
 python -m nuru check
@@ -57,7 +57,7 @@ python -m nuru panel
 Expected output of `check`:
 
 ```
-Checking Furhat at 192.168.1.110:54321
+Checking Furhat at 192.168.1.159:54321
   [OK ] Remote API reachable
   [OK ] voice en = AsiliaNeural
   [OK ] voice sw = ZuriNeural
@@ -136,7 +136,7 @@ are discarded after each interaction. Tell participants this before the session.
 - Check the camera view in the robot's web interface.
 - **Calibrate once for all the chairs** (repeat only if chairs or the robot move), with everyone sitting and facing the robot. For 4 chairs:
   ```powershell
-  python -m nuru.avsd calibrate --furhat 192.168.1.110 --seats A B C D
+  python -m nuru.avsd calibrate --furhat 192.168.1.159 --seats A B C D
   ```
   For 3 chairs use `--seats A B C`. If fewer people come than there are chairs, that's fine: only chairs with a face are used.
 - Install `resemblyzer` (`pip install resemblyzer "setuptools<81"`; newer setuptools breaks it). Check that the startup line says `voiceprints resemblyzer`, not `mfcc`. With 3–4 voices, the basic voiceprint method confuses people much more often.
@@ -230,8 +230,8 @@ face whose mouth is moving most. Faces are matched to seats by where they appear
 
 ```powershell
 # Once per room setup: everyone sits down, about 5 s (writes config/avsd.json)
-python -m nuru.avsd calibrate --furhat 192.168.1.110 --seats A B
-python -m nuru.avsd test --furhat 192.168.1.110 --seats A B   # live window showing who is speaking
+python -m nuru.avsd calibrate --furhat 192.168.1.159 --seats A B
+python -m nuru.avsd test --furhat 192.168.1.159 --seats A B   # live window showing who is speaking
 
 # Fully automatic session: greeting, comments on each person, then C1 -> C2 -> C3 with auto-invitations
 python -m nuru session --group G01 --conditions c3 c1 c2 --tasks T2 T3 T1 --minutes 3
