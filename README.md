@@ -37,8 +37,13 @@ Add `--mock` to any robot command to run it without a robot.
 ```powershell
 # 1. Install (once)
 pip install -r requirements.txt
-#    Only for camera-based speaker detection (session, describe, panel --avsd), Python 3.10-3.12:
-pip install mediapipe opencv-python pyzmq
+#    Camera speaker detection + neural voiceprints (live mode), Python 3.10-3.12:
+pip install mediapipe opencv-python pyzmq resemblyzer "setuptools<81"
+#    Windows: if resemblyzer fails with "Microsoft Visual C++ 14.0 or greater is required"
+#    (it cannot build webrtcvad), install a ready-built copy instead:
+#      pip install webrtcvad-wheels "setuptools<81"
+#      pip install librosa torch
+#      pip install resemblyzer --no-deps
 
 # 2. On the robot: start the "Remote API" skill (Furhat web UI -> Skills -> Remote API -> Start)
 #    The robot's IP is in config/nuru.json (currently 192.168.1.159)
@@ -125,7 +130,49 @@ are discarded after each interaction. Tell participants this before the session.
 
 ---
 
+## Our study: 3 groups of 3, conditions C1 and C3
+
+We compare **C1** (non-adaptive: next in turn, plain cues) with **C3** (adaptive Nuru: quietest person,
+culturally adapted cues). C3 differs from C1 in both *who* is invited and *how*, so the comparison
+shows the full Nuru robot against a plain one. Each group does **two 5-minute sessions, one launch each**,
+with a questionnaire after each. The order alternates so that C3 does not always come second:
+
+| Group | Live 1 (topic T1) | Live 2 (topic T2) |
+|---|---|---|
+| G01 | `python -m nuru live --group G01 --conditions c1 --tasks T1` | `python -m nuru live --group G01 --conditions c3 --tasks T2` |
+| G02 | `python -m nuru live --group G02 --conditions c3 --tasks T1` | `python -m nuru live --group G02 --conditions c1 --tasks T2` |
+| G03 | `python -m nuru live --group G03 --conditions c1 --tasks T1` | `python -m nuru live --group G03 --conditions c3 --tasks T2` |
+
+**Per group:**
+1. Seat everyone at the taped chair positions (about 1.0–1.3 m from the robot, in a tight arc).
+2. Run Live 1. The robot greets the group in English, waits for a reply, greets each person by clothing
+   and asks their name, then runs the discussion.
+3. When it has given its closing summary, press **Ctrl+C**.
+4. Questionnaire 1, labelled with the group and condition, e.g. "G01 / c1".
+5. Run Live 2 with the same people in the same seats, then Ctrl+C after the summary.
+6. Questionnaire 2, e.g. "G01 / c3".
+
+**Before the first group:**
+- `python -m nuru check` must end with "All good".
+- Calibrate with all three seated, and again whenever the robot or chairs move:
+  ```
+  python -m nuru.avsd calibrate --furhat <robot-ip> --seats A B C
+  python -m nuru calibrate --faces
+  ```
+- Move test logs out of `logs/` so that only study sessions are analysed.
+- At startup, check that the robot prints `voiceprints resemblyzer`, `camera people: on` and `3 present`.
+
+**Why `camera people: on` matters:** Furhat's own tracker lists **at most 2 people**. The program adds
+anyone else its own camera face detection sees, as `cam-1`, `cam-2`, …; these ids appear in the log.
+
+**Afterwards:** run `python -m nuru analyze logs/` and copy `logs/` off the laptop. Logs are not on GitHub.
+With 9 participants this is a pilot study: report results per group and describe them, without
+significance tests.
+
 ## Running a group test (3 sessions: C1 -> C2 -> C3)
+
+This is the full three-condition run in one launch, with breaks between sessions. Our study uses the
+two-session version above.
 
 `python -m nuru live` runs the whole test by itself. Nobody needs to touch the laptop.
 
@@ -159,7 +206,8 @@ python -m nuru live --group G01 --questionnaire    # breaks wait for the questio
 **What stays the same in all three sessions:**
 - It listens without interrupting and contributes balanced opinions in the language being used.
 - It answers questions put to it, and looks at and nods to whoever is speaking.
-- It understands "repeat the question", "I didn't hear", "next question", "let's end" (which ends the current session) and "we're ready" (which ends a break).
+- It understands "repeat the question" (said in other words), "what?" / "sorry?" / "I didn't hear", "explain the question", "give us suggestions", "next question", "let's end" (which ends the current session) and "we're ready" (which ends a break).
+- It never invites someone who has just spoken. In invitations it uses the names people gave; names are never logged.
 
 The only differences are the ones the study tests:
 - **C1 vs C2: adaptivity.** Who is invited: the next in turn, or the quietest.
@@ -185,7 +233,7 @@ In C2 and C3 the robot also glances briefly at the quietest person after 30 s on
 **Other options:** `--conditions c2 c3 c1`, `--tasks T2` (a different order, e.g. from `python -m nuru plan`), `--minutes 3`.
 
 ### For the questionnaires
-- **Give one post-session questionnaire after each session (C1, C2, C3), and one final questionnaire at the end.** Use `--questionnaire` so the robot waits.
+- **Give one post-session questionnaire after each session** (in our study: after C1 and after C3), and optionally a short final one. With one launch per session, the questionnaire happens between launches.
 - **Label each sheet with the group id (e.g. G01) and the condition (c1/c2/c3)**, so the answers can be matched to the log.
 - **The existing Likert items (1–7)** from [docs/STUDY_PROTOCOL.md](docs/STUDY_PROTOCOL.md) fit these sessions:
 

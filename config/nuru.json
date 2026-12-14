@@ -12,19 +12,19 @@
   "_seats_comment": "Seat positions in metres relative to the robot: [x, y, z]. x = left/right, y = up/down (0 = robot eye height), z = distance in front. Listed left-to-right as seen by the operator standing behind the robot.",
   "seats": {
     "A": [
-      -0.458,
-      0.163,
-      0.953
+      -0.473,
+      0.0,
+      1.1
     ],
     "B": [
-      -0.15,
-      0.259,
-      1.279
+      -0.129,
+      0.0,
+      1.1
     ],
     "C": [
-      0.358,
-      0.259,
-      1.279
+      0.308,
+      0.0,
+      1.1
     ]
   },
   "group_centre": [
